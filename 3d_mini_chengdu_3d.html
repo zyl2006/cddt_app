@@ -1,0 +1,1898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>成都轨道交通全线网 3D 实时运行监控大屏 — Mini Chengdu 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --bg-deep: #060a14;
+      --glass: rgba(10, 16, 29, 0.86);
+      --glass-border: rgba(148, 163, 184, 0.2);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-deep); color: #f1f5f9;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .font-mono-num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+    .glass-panel {
+      background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+    }
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 999px; }
+
+    .station-pill-marker {
+      pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 999px; background: rgba(8, 13, 25, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.22); color: #f1f5f9; font-size: 11px; font-weight: 600;
+      white-space: nowrap; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6); transition: transform 0.12s ease;
+    }
+    .station-pill-marker.xfer { border-color: rgba(56, 189, 248, 0.65); }
+    .station-pill-marker:hover, .station-pill-marker.selected {
+      transform: scale(1.1); border-color: #fde047; background: rgba(15, 23, 42, 0.98); z-index: 40;
+    }
+    .train-tag-marker {
+      pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.82);
+      color: #fff; font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;
+      white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.68);
+    }
+    .train-tag-marker.selected { border-color: #fde047; box-shadow: 0 0 18px rgba(250, 204, 21, 0.95); }
+    .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { display: none; }
+    @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .live-dot { animation: pulseDot 1.2s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- Top Header -->
+  <header class="fixed top-3 left-3 right-3 z-20 pointer-events-none flex flex-wrap items-center justify-between gap-2">
+    <div class="glass-panel pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-white shadow-lg shrink-0"
+           style="background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 55%, #a03f92 100%);">
+        <i data-lucide="train-front" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">成都轨道交通 3D 实时监控大屏</h1>
+          <span id="liveStatusBadge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/35">
+            <span id="liveStatusDot" class="w-1.5 h-1.5 rounded-full bg-sky-400 live-dot"></span>
+            <span id="liveStatusText">正在加载高德全网坐标...</span>
+          </span>
+        </div>
+        <p class="text-[11px] text-slate-400 leading-tight mt-0.5 hidden sm:block">
+          19条线路双轨 + 真实高德坐标 · 单向平滑运动引擎 · 官方 PIS 与断面客流
+        </p>
+      </div>
+    </div>
+
+    <div class="glass-panel pointer-events-auto rounded-2xl px-3 py-1.5 flex items-center gap-3 sm:gap-4">
+      <div class="flex items-center gap-3 text-xs">
+        <div class="flex flex-col">
+          <span class="text-[10px] text-slate-400">全网列车</span>
+          <span class="font-mono-num text-sm font-bold text-white"><span id="kpiTotalTrains">0</span> <span class="text-[10px] font-normal text-slate-400">列</span></span>
+        </div>
+        <div class="h-6 w-px bg-slate-700/70"></div>
+        <div class="flex flex-col">
+          <span class="text-[10px] text-slate-400">在线线路</span>
+          <span class="font-mono-num text-sm font-bold text-emerald-300"><span id="kpiOnlineLines">0</span>/<span id="kpiEnabledLines">19</span></span>
+        </div>
+        <div class="h-6 w-px bg-slate-700/70 hidden md:block"></div>
+        <div class="hidden md:flex flex-col">
+          <span class="text-[10px] text-slate-400">最近同步</span>
+          <span id="kpiLastSync" class="font-mono-num text-xs font-semibold text-sky-300">--:--:--</span>
+        </div>
+      </div>
+      <div class="h-6 w-px bg-slate-700/70"></div>
+      <div class="flex items-center gap-2">
+        <div class="text-right">
+          <div id="liveClock" class="font-mono-num text-sm sm:text-base font-bold text-emerald-300 leading-none">00:00:00</div>
+          <div id="liveDate" class="font-mono-num text-[10px] text-slate-400 leading-tight mt-0.5">2026-12-07</div>
+        </div>
+        <button id="btnOpenApiModal" type="button" title="接口配置"
+                class="p-2 rounded-xl bg-slate-800/80 hover:bg-sky-600/30 border border-slate-700 hover:border-sky-400/50 text-slate-200 transition">
+          <i data-lucide="settings-2" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Left Sidebar -->
+  <aside id="leftSidebar" class="fixed top-20 left-3 bottom-16 z-20 glass-panel rounded-2xl flex flex-col overflow-hidden transition-transform duration-300 -translate-x-[115%] md:translate-x-0" style="width: 334px;">
+    <div class="p-3 border-b border-slate-700/60 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-white flex items-center gap-1.5">
+          <i data-lucide="network" class="w-3.5 h-3.5 text-sky-400"></i>
+          全线网 19 线切换
+        </span>
+        <div class="flex items-center gap-1.5">
+          <button id="btnSelectAllLines" type="button" class="text-[11px] px-2 py-0.5 rounded-md bg-sky-600 text-white font-medium transition">全线网</button>
+          <button id="btnCloseSidebar" type="button" class="md:hidden p-1 rounded-lg hover:bg-slate-800 text-slate-400">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+      <div id="lineChipsGrid" class="grid grid-cols-4 gap-1"></div>
+    </div>
+
+    <div class="p-2.5 border-b border-slate-700/50 space-y-2">
+      <div class="grid grid-cols-3 gap-1 bg-slate-900/80 p-1 rounded-xl border border-slate-800">
+        <button type="button" data-dir-filter="all" class="dir-filter-btn text-[11px] font-medium py-1 rounded-lg bg-sky-600 text-white transition">全部</button>
+        <button type="button" data-dir-filter="01" class="dir-filter-btn text-[11px] font-medium py-1 rounded-lg text-slate-400 hover:text-white transition">方向 01</button>
+        <button type="button" data-dir-filter="02" class="dir-filter-btn text-[11px] font-medium py-1 rounded-lg text-slate-400 hover:text-white transition">方向 02</button>
+      </div>
+      <div class="relative">
+        <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+        <input id="trainSearchInput" type="text" placeholder="搜索5位车次、线路或站名..."
+               class="w-full bg-slate-900/80 border border-slate-700/80 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+      </div>
+    </div>
+
+    <div id="trainListContainer" class="flex-1 overflow-y-auto custom-scroll p-2.5 space-y-2"></div>
+
+    <div class="px-3 py-2 border-t border-slate-700/60 bg-slate-950/60 text-[11px] flex items-center justify-between gap-2">
+      <span class="text-slate-400 truncate">点击车站查 PIS 与客流 · 点击列车追踪</span>
+      <button id="btnForceSync" type="button" class="text-sky-300 hover:text-sky-200 font-medium shrink-0">刷新</button>
+    </div>
+  </aside>
+
+  <button id="btnOpenSidebar" type="button"
+          class="md:hidden fixed top-20 left-3 z-20 glass-panel rounded-xl px-3 py-2 text-xs font-medium text-white flex items-center gap-1.5">
+    <i data-lucide="panel-left-open" class="w-4 h-4 text-sky-400"></i>
+    <span>线路与列车</span>
+  </button>
+
+  <!-- Right Inspector Card -->
+  <section id="inspectorCard" class="hidden fixed top-20 right-3 z-20 glass-panel rounded-2xl overflow-hidden" style="width: 350px;">
+    <div class="px-3.5 py-3 border-b border-slate-700/60 flex items-center justify-between">
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="inspectorLineDot" class="px-2 h-7 rounded-lg flex items-center justify-center text-white font-bold text-xs shrink-0" style="background:#a03f92;">5</span>
+        <div class="min-w-0">
+          <h2 id="inspectorTitle" class="text-sm font-bold text-white truncate">详情</h2>
+          <p id="inspectorSubtitle" class="text-[11px] text-slate-400 truncate">实时数据</p>
+        </div>
+      </div>
+      <button id="btnCloseInspector" type="button" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div id="inspectorBody" class="p-3.5 text-xs space-y-3 max-h-[68vh] overflow-y-auto custom-scroll"></div>
+  </section>
+
+  <!-- Bottom Control Dock -->
+  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[96vw] glass-panel rounded-2xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto custom-scroll">
+    <button id="btnTogglePoll" type="button" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="radio" class="w-3.5 h-3.5"></i>
+      <span id="pollBtnText">1s 轮询中</span>
+    </button>
+    <div class="flex items-center bg-slate-900/80 rounded-xl p-0.5 border border-slate-700/70 shrink-0">
+      <button type="button" data-interval="1000" class="interval-btn px-2 py-1 rounded-lg text-[11px] font-mono-num font-semibold bg-slate-700 text-white transition">1s</button>
+      <button type="button" data-interval="2000" class="interval-btn px-2 py-1 rounded-lg text-[11px] font-mono-num font-semibold text-slate-400 hover:text-white transition">2s</button>
+      <button type="button" data-interval="5000" class="interval-btn px-2 py-1 rounded-lg text-[11px] font-mono-num font-semibold text-slate-400 hover:text-white transition">5s</button>
+    </div>
+    <div class="h-5 w-px bg-slate-700/70 shrink-0 mx-0.5"></div>
+    <button id="btnViewOverview" type="button" class="px-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="compass" class="w-3.5 h-3.5 text-sky-400"></i><span>3D全网</span>
+    </button>
+    <button id="btnViewCore" type="button" class="px-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="building-2" class="w-3.5 h-3.5 text-fuchsia-400"></i><span>3D主城</span>
+    </button>
+    <button id="btnToggle2D" type="button" class="px-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="layers" class="w-3.5 h-3.5 text-amber-400"></i><span id="view2DText">2D正射</span>
+    </button>
+    <div class="h-5 w-px bg-slate-700/70 shrink-0 mx-0.5"></div>
+    <button id="btnToggleBuildings" type="button" class="px-2 py-1.5 rounded-xl bg-sky-600/30 border border-sky-400/40 text-sky-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="boxes" class="w-3.5 h-3.5"></i><span>3D楼宇</span>
+    </button>
+    <button id="btnUndergroundMode" type="button" class="px-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="eye" class="w-3.5 h-3.5 text-emerald-400"></i><span>地下透视</span>
+    </button>
+    <button id="btnCycleBasemap" type="button" class="px-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="map" class="w-3.5 h-3.5 text-indigo-400"></i><span id="basemapLabel">卫星+3D楼宇</span>
+    </button>
+    <button id="btnToggleLabels" type="button" class="px-2 py-1.5 rounded-xl bg-sky-600/30 border border-sky-400/40 text-sky-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition">
+      <i data-lucide="tag" class="w-3.5 h-3.5"></i><span>站名</span>
+    </button>
+  </nav>
+
+  <!-- Toast -->
+  <div id="toastBox" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="toastMsg" class="glass-panel rounded-xl px-4 py-2 text-xs font-medium text-white border-sky-400/40"></div>
+  </div>
+
+  <!-- API Modal -->
+  <div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl w-full max-w-xl overflow-hidden border-slate-700">
+      <div class="px-5 py-3.5 border-b border-slate-700/70 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white">接口配置与实时诊断</h3>
+        <button id="btnCloseApiModal" type="button" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div class="flex gap-2">
+          <input id="inputApiBase" type="text" value="https://app.cdmetro.chengdurail.cn"
+                 class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white font-mono-num text-[11px]" />
+          <button id="btnSaveApiBase" type="button" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">应用并重连</button>
+        </div>
+        <div id="apiDiagnosticLog" class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 font-mono-num text-[11px] text-slate-300 max-h-32 overflow-y-auto custom-scroll">初始化中...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. CLEAN STATIC METADATA FOR ALL 19 CHENGDU RAIL TRANSIT LINES
+    // =========================================================================
+    const METERS_PER_DEG_LAT = 111320;
+    const CHENGDU_COS_LAT = Math.cos(30.65 * Math.PI / 180);
+    const METERS_PER_DEG_LNG = 111320 * CHENGDU_COS_LAT;
+
+    function normName(n) {
+      return String(n || '').replace(/[（(][^）)]*[）)]/g, '').trim();
+    }
+
+    function parseAfcInt(code) {
+      const m = String(code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : NaN;
+    }
+
+    function gcj02ToWgs84(lng, lat) {
+      const PI = Math.PI, a = 6378245.0, ee = 0.00669342162296594323;
+      const tLat = (x, y) => -100 + 2*x + 3*y + 0.2*y*y + 0.1*x*y + 0.2*Math.sqrt(Math.abs(x))
+        + (20*Math.sin(6*x*PI) + 20*Math.sin(2*x*PI))*2/3
+        + (20*Math.sin(y*PI) + 40*Math.sin(y/3*PI))*2/3
+        + (160*Math.sin(y/12*PI) + 320*Math.sin(y*PI/30))*2/3;
+      const tLng = (x, y) => 300 + x + 2*y + 0.1*x*x + 0.1*x*y + 0.1*Math.sqrt(Math.abs(x))
+        + (20*Math.sin(6*x*PI) + 20*Math.sin(2*x*PI))*2/3
+        + (20*Math.sin(x*PI) + 40*Math.sin(x/3*PI))*2/3
+        + (150*Math.sin(x/12*PI) + 300*Math.sin(x/30*PI))*2/3;
+      let dLat = tLat(lng - 105, lat - 35), dLng = tLng(lng - 105, lat - 35);
+      const radLat = lat / 180 * PI;
+      let magic = 1 - ee * Math.sin(radLat) ** 2;
+      const sq = Math.sqrt(magic);
+      dLat = (dLat * 180) / ((a * (1 - ee)) / (magic * sq) * PI);
+      dLng = (dLng * 180) / (a / sq * Math.cos(radLat) * PI);
+      return [lng - dLng, lat - dLat];
+    }
+
+    // Complete 19 lines config + fallback station lists (overwritten by real Amap 5101_drw_chengdu.json on boot!)
+    const LINES_CFG = [
+      { lineNo: '01', short: '1', name: '1号线', color: '#0f0f96', glow: '#3b82f6', maxV: 22.2, cars: 6,
+        fallback: ['韦家碾','升仙湖','火车北站','人民北路','文殊院','骡马市','天府广场','锦江宾馆','华西坝','省体育馆','倪家桥','桐梓林','火车南站','高新','金融城','孵化园','锦城广场','世纪城','天府三街','天府五街','华府大道','四河','华阳','海昌路','广福','红石公园','麓湖','武汉路','天府公园','西博城','广州路','兴隆湖','科学城'],
+        corridor: [[104.0844,30.7202],[104.0639,30.6599],[104.0681,30.6062],[104.0702,30.5065],[104.0705,30.3934]] },
+      { lineNo: '02', short: '2', name: '2号线', color: '#fe633d', glow: '#fb923c', maxV: 22.2, cars: 6,
+        fallback: ['犀浦','天河路','百草路','金周路','金科北路','迎宾大道','茶店子客运站','羊犀立交','一品天下','蜀汉路东','白果林','中医大·省医院','通惠门','人民公园','天府广场','春熙路','东门大桥','牛王庙','牛市口','东大路','塔子山公园','成都东客站','成渝立交','惠王陵','洪河','成都行政学院','龙泉驿火车站','大面铺','连山坡','界牌','书房','龙平路','龙泉驿'],
+        corridor: [[103.9699,30.7601],[104.0382,30.6687],[104.0639,30.6599],[104.1372,30.6317],[104.2660,30.5628]] },
+      { lineNo: '03', short: '3', name: '3号线', color: '#d60f6b', glow: '#f43f5e', maxV: 22.2, cars: 6,
+        fallback: ['成都医学院','石油大学','钟楼','马超西路','团结新区','锦水河','三河场','金华寺东路','植物园','军区总医院','熊猫大道','动物园','昭觉寺南路','驷马桥','李家沱','前锋路','红星桥','市二医院','春熙路','新南门','磨子桥','省体育馆','衣冠庙','高升桥','红牌楼','太平园','川藏立交','武侯立交','武青南路','双凤桥','龙桥路','航都大街','迎春桥','东升','双流广场','三里坝','双流西站'],
+        corridor: [[104.1922,30.8193],[104.0768,30.6560],[104.0400,30.6421],[103.9149,30.5460]] },
+      { lineNo: '04', short: '4', name: '4号线', color: '#1cad64', glow: '#34d399', maxV: 22.2, cars: 6,
+        fallback: ['西河','明蜀王陵','成都大学','十陵','来龙','槐树店','万年场','双桥路','玉双路','市二医院','太升南路','骡马市','宽窄巷子','中医大·省医院','草堂北路','西南财大','文化宫','清江西路','成都西站','中坝','蔡桥','非遗博览园','马厂坝','凤凰大街','涌泉','光华公园','南熏大道','凤溪河','杨柳河','万盛'],
+        corridor: [[104.2205,30.6475],[104.0382,30.6687],[103.9749,30.6865],[103.8160,30.6920]] },
+      { lineNo: '05', short: '5', name: '5号线', color: '#a03f92', glow: '#d946ef', maxV: 22.2, cars: 8,
+        fallback: ['华桂路','柏水场','廖家湾','北部商贸城','幸福桥','九道堰','杜家碾','大丰','石犀公园','皇花园','陆家桥','泉水路','洞子口','福宁路','五块石','赛云台','北站西二路','西北桥','花牌坊','抚琴','中医大·省医院','青羊宫','省骨科医院','高升桥','科园','九兴大道','神仙树','石羊立交','市一医院','交子大道','锦城大道','锦城湖','大源','民乐','骑龙','警官学院','二江寺','南湖立交','怡心湖','龙马路','回龙'],
+        corridor: [[104.0959,30.8275],[104.0560,30.7237],[104.0382,30.6687],[104.0479,30.5777],[104.0099,30.4469]] },
+      { lineNo: '06', short: '6', name: '6号线', color: '#be7331', glow: '#f59e0b', maxV: 22.2, cars: 8,
+        fallback: ['望丛祠','和平街','郫筒','蜀新大道','檬梓','尚锦路','红高路','天宇路','犀浦','交大兴业北街','梓潼宫','侯家桥','兴盛','青杠','西华大道','金府','星河','西南交大','沙湾','西北桥','人民北路','梁家巷','前锋路','电子科大建设北路','新鸿路','玉双路','牛王庙','顺江路','三官堂','东光','琉璃场','琉三路','金石路','金融城东','中和','张家寺','陆肖','观东','新通大道','新川路','龙灯山','蒲草塘','万安','麓山大道','沈阳路','青岛路','昌公堰','杭州路','天府商务区','西博城','秦皇寺','松林','芦角','钓鱼嘴','回龙','兰家沟'],
+        corridor: [[103.8759,30.8099],[103.9699,30.7601],[104.0556,30.6881],[104.0818,30.5817],[103.9945,30.4460]] },
+      { lineNo: '07', short: '7', name: '7号线', color: '#65d0de', glow: '#22d3ee', maxV: 22.2, cars: 6, isLoop: true,
+        fallback: ['火车北站','北站西二路','九里堤','西南交大','花照壁','茶店子','一品天下','金沙博物馆','文化宫','东坡路','龙爪堰','武侯大道','太平园','高朋大道','神仙树','火车南站','三瓦窑','琉璃场','四川师大','狮子山','大观','成都东客站','迎晖路','槐树店','双店路','崔家店','理工大学','二仙桥','八里庄','府青路','驷马桥'],
+        corridor: [[104.0638,30.6971],[104.1372,30.6317],[104.0455,30.6119],[104.0020,30.6680],[104.0638,30.6971]] },
+      { lineNo: '08', short: '8', name: '8号线', color: '#a6c215', glow: '#a3e635', maxV: 22.2, cars: 6,
+        fallback: ['桂龙路','桂林','同乐','龙潭寺','龙潭立交','圣灯公园','十里店','理工大学','东郊记忆','杉板桥','万年路','双桥路','东大路','净居寺','东光','东湖公园','川大望江校区','倪家桥','芳草街','永丰','九兴大道','高朋大道','殷家林','庆安','石羊','三元','顺风','珠江路','川大江安校区','文星','莲花','龙港'],
+        corridor: [[104.1680,30.7160],[104.0840,30.6340],[103.9700,30.5560]] },
+      { lineNo: '09', short: '9', name: '9号线', color: '#f1ad17', glow: '#fbbf24', maxV: 27.8, cars: 8,
+        fallback: ['黄田坝','成都西站','培风','机投桥','武青南路','簇桥','华兴','太平寺','三元','锦城大道','孵化园','心岛','金融城东'],
+        corridor: [[103.9749,30.6865],[103.9860,30.6100],[104.0479,30.5777],[104.0818,30.5817]] },
+      { lineNo: '10', short: '10', name: '10号线', color: '#0054bb', glow: '#3b82f6', maxV: 27.8, cars: 6,
+        fallback: ['武侯祠','高升桥','红牌楼','太平园','簇锦','华兴','金花','双流机场1航站楼','双流机场2航站楼','双流西站','应天寺','黄水','花源','新津站','花桥','五津','儒林路','刘家碾','新平'],
+        corridor: [[104.0400,30.6421],[103.9149,30.5460],[103.7880,30.4020]] },
+      { lineNo: '13', short: '13', name: '13号线', color: '#b2a225', glow: '#eab308', maxV: 27.8, cars: 8,
+        fallback: ['瓦窑滩','万家湾','培风','万寿桥','东坡路','光华村','杜甫草堂','青羊宫','小南街','文翁石室','华西坝','新南门','九眼桥','三官堂','净居寺','四川师大','娇子立交','幸福梅林','三圣花乡','龙华寺','龙安'],
+        corridor: [[103.9780,30.6680],[104.0384,30.6631],[104.1320,30.6120],[104.2280,30.5620]] },
+      { lineNo: '17', short: '17', name: '17号线', color: '#87e0aa', glow: '#4ade80', maxV: 38.9, cars: 8,
+        fallback: ['九江北','白佛桥','机投桥','阳公桥','龙爪堰','清水河大桥','浣花里','省骨科医院','小南街','人民公园','西大街','城隍庙','红星桥','电子科大建设北路','踏水桥','二仙桥','机车厂','人民塘','航天路','威灵','高洪'],
+        corridor: [[103.8520,30.6560],[104.0390,30.6540],[104.1520,30.7060]] },
+      { lineNo: '18', short: '18', name: '18号线', color: '#1a686e', glow: '#14b8a6', maxV: 38.9, cars: 8,
+        fallback: ['火车南站','孵化园','锦城广场东','世纪城','海昌路','西博城','兴隆','天府站','三岔','福田','天府机场1号2号航站楼','天府机场北'],
+        corridor: [[104.0681,30.6062],[104.0750,30.4650],[104.3858,30.2808],[104.4424,30.3154]] },
+      { lineNo: '19', short: '19', name: '19号线', color: '#94a2dc', glow: '#818cf8', maxV: 44.4, cars: 4,
+        fallback: ['天府机场北','天府机场1号2号航站楼','福田','三岔','天府站','蓝家店','天府商务区','红莲','正兴湾','怡心湖','牧华路','温家山','龙港','双流机场2航站楼东','龙桥路','九江北','明光','温泉大道','凤溪河','市五医院','黄石','金星'],
+        corridor: [[104.4424,30.3154],[104.0550,30.4550],[103.9220,30.5920],[103.8280,30.6780]] },
+      { lineNo: '27', short: '27', name: '27号线', color: '#00a4e0', glow: '#38bdf8', maxV: 22.2, cars: 6,
+        fallback: ['蜀鑫路','金沙滨河公园','黄忠','羊犀立交','金牛公园','花照壁北','金府','新桥','沙河源','洞子口','王贾桥','双水碾','韦家碾','赖家店','鲤鱼湾','范家巷','三圣寺','石门坎','旃檀寺','兴城大道','慈义','石佛'],
+        corridor: [[103.9912,30.6919],[104.0560,30.7237],[104.0844,30.7202],[104.1320,30.7780]] },
+      { lineNo: '30', short: '30', name: '30号线', color: '#e3718f', glow: '#f472b6', maxV: 22.2, cars: 6,
+        fallback: ['双流机场2航站楼东','寺圣','星月','光明','谢家渡','珠江路','大同','石羊东','新园大道','市一医院','益州大道','金融城北','府城桥','金石路','棬子树','锦逸','娇子立交','海桐街','航天立交','惠王陵','玉石','龙泉驿火车站南'],
+        corridor: [[103.9560,30.5780],[104.0820,30.5820],[104.2050,30.5780]] },
+      { lineNo: 'S3', short: 'S3', name: 'S3资阳线', color: '#858686', glow: '#cbd5e1', maxV: 38.9, cars: 4,
+        fallback: ['福田','芦葭','资阳临空','幸福大道','苌弘广场','宝台','资阳北站'],
+        corridor: [[104.3858,30.2808],[104.5828,30.1755],[104.6786,30.1295]] },
+      { lineNo: '101', short: '蓉2主', name: '蓉2号线主线', color: '#38bdf8', glow: '#7dd3fc', maxV: 19.4, cars: 5,
+        fallback: ['成都西站','联工','清淳','两河路','土龙路','新业路','锦城学院','新达路','电子科大','天润路','合信路','合作路','天欣路','安埠','天映路','天源路','蜀新大道','康强四路','安泰二路','安泰五路','德富大道','红旗大道','红展东路','大禹东路','花石','晨光','何公路','望丛祠','梨园路','和兴街','菠萝滩','郫县西站'],
+        corridor: [[103.9749,30.6865],[103.9395,30.7475],[103.8759,30.8099],[103.8544,30.8185]] },
+      { lineNo: '102', short: '蓉2支', name: '蓉2号线支线', color: '#06b6d4', glow: '#67e8f9', maxV: 19.4, cars: 5,
+        fallback: ['新业路','百叶路','晨风','天河路','犀安路','龙吟','西南交大犀浦校区','犀方路','国宁','大田','西华大学','双林村','金土','技师学院','仁和'],
+        corridor: [[103.9395,30.7475],[103.9699,30.7601],[103.9045,30.8065]] }
+    ];
+
+    const HUB_NAMES = ['天府广场','春熙路','中医大·省医院','高升桥','省体育馆','火车南站','孵化园','西博城','西北桥','北站西二路','洞子口','神仙树','锦城大道','回龙','成都东客站','成都西站','犀浦','韦家碾','双流西站','金融城东','福田','资阳北站','天府机场1号2号航站楼'];
+
+    // =========================================================================
+    // 2. SINGLE-SOURCE-OF-TRUTH GEOMETRY ENGINE (CATMULL-ROM SPLINE)
+    // =========================================================================
+    const linesRT = {};       // lineNo -> runtime state
+    const stationToLines = {}; // normName -> [lineNo, ...]
+    const canonicalCoord = {}; // normName -> [lng, lat]
+
+    function buildSpline(pts, subdiv = 10) {
+      const dist = (a, b) => Math.hypot((b[0] - a[0]) * CHENGDU_COS_LAT, b[1] - a[1]);
+      function cr(p0, p1, p2, p3, t) {
+        const t0 = 0;
+        const t1 = Math.pow(Math.max(dist(p0, p1), 1e-7), 0.5);
+        const t2 = t1 + Math.pow(Math.max(dist(p1, p2), 1e-7), 0.5);
+        const t3 = t2 + Math.pow(Math.max(dist(p2, p3), 1e-7), 0.5);
+        const tt = t1 + (t2 - t1) * t;
+        const lerp = (a, b, ta, tb) => {
+          const w = tb === ta ? 0 : (tt - ta) / (tb - ta);
+          return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w];
+        };
+        const A1 = lerp(p0, p1, t0, t1), A2 = lerp(p1, p2, t1, t2), A3 = lerp(p2, p3, t2, t3);
+        return lerp(lerp(A1, A2, t0, t2), lerp(A2, A3, t1, t3), t1, t2);
+      }
+      const raw = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+        for (let s = 0; s < subdiv; s++) {
+          const pt = cr(p0, p1, p2, p3, s / subdiv);
+          raw.push({ lng: pt[0], lat: pt[1] });
+        }
+      }
+      raw.push({ lng: pts[pts.length - 1][0], lat: pts[pts.length - 1][1] });
+
+      let totalM = 0;
+      const samples = raw.map((pt, i) => {
+        if (i > 0) totalM += Math.hypot((pt.lng - raw[i-1].lng) * METERS_PER_DEG_LNG, (pt.lat - raw[i-1].lat) * METERS_PER_DEG_LAT);
+        const prev = raw[Math.max(0, i - 1)], next = raw[Math.min(raw.length - 1, i + 1)];
+        const dx = (next.lng - prev.lng) * METERS_PER_DEG_LNG, dy = (next.lat - prev.lat) * METERS_PER_DEG_LAT;
+        const len = Math.hypot(dx, dy) || 1;
+        return { lng: pt.lng, lat: pt.lat, geoM: totalM, tx: dx / len, ty: dy / len, nx: dy / len, ny: -dx / len };
+      });
+      samples.forEach(s => { s.u = totalM > 0 ? s.geoM / totalM : 0; });
+      return { samples, totalM };
+    }
+
+    function sampleSpline(samples, u, offsetM = 0) {
+      if (!samples || samples.length === 0) return null;
+      const c = Math.max(0, Math.min(1, u));
+      let lo = 0, hi = samples.length - 1;
+      while (lo < hi - 1) {
+        const mid = (lo + hi) >> 1;
+        if (samples[mid].u <= c) lo = mid; else hi = mid;
+      }
+      const a = samples[lo], b = samples[hi];
+      const t = (b.u - a.u) > 0 ? (c - a.u) / (b.u - a.u) : 0;
+      const lng = a.lng + (b.lng - a.lng) * t, lat = a.lat + (b.lat - a.lat) * t;
+      const tx = a.tx + (b.tx - a.tx) * t, ty = a.ty + (b.ty - a.ty) * t;
+      const len = Math.hypot(tx, ty) || 1;
+      const ux = tx / len, uy = ty / len, nx = uy, ny = -ux;
+      return {
+        lng: lng + (nx * offsetM) / METERS_PER_DEG_LNG,
+        lat: lat + (ny * offsetM) / METERS_PER_DEG_LAT,
+        ux, uy, nx, ny
+      };
+    }
+
+    function offsetLineCoords(samples, offsetM) {
+      return samples.map(s => [
+        s.lng + (s.nx * offsetM) / METERS_PER_DEG_LNG,
+        s.lat + (s.ny * offsetM) / METERS_PER_DEG_LAT
+      ]);
+    }
+
+    function registerStationLine(name, lineNo) {
+      const k = normName(name);
+      if (!stationToLines[k]) stationToLines[k] = [];
+      if (!stationToLines[k].includes(lineNo)) stationToLines[k].push(lineNo);
+    }
+
+    function initFallbackLines() {
+      LINES_CFG.forEach(cfg => {
+        const sp = buildSpline(cfg.corridor, 12);
+        const stations = cfg.fallback.map((name, i) => {
+          const u = cfg.fallback.length > 1 ? i / (cfg.fallback.length - 1) : 0;
+          const p = sampleSpline(sp.samples, u, 0);
+          registerStationLine(name, cfg.lineNo);
+          return { name, norm: normName(name), lngLat: [p.lng, p.lat], u, afcCode: null };
+        });
+        linesRT[cfg.lineNo] = {
+          ...cfg,
+          samples: sp.samples,
+          totalM: sp.totalM,
+          stations,
+          byNorm: Object.fromEntries(stations.map((s, idx) => [s.norm, { ...s, idx }])),
+          codeToNorm: {},
+          segDistM: {},      // "codeA-codeB" -> meters
+          dir01Sign: null,   // Learned strictly from real live trains: +1 (increasing u) or -1 (decreasing u)
+          branch: null,
+          status: 'idle',
+          trainCount: 0,
+          inFlight: false,
+          distLoaded: false
+        };
+      });
+
+      // Fallback Line 1 branch (四河 -> 广都 -> 五根松)
+      const bPts = [[104.0702, 30.5065], [104.0842, 30.5055], [104.0955, 30.5042]];
+      const bSp = buildSpline(bPts, 10);
+      linesRT['01'].branch = {
+        samples: bSp.samples,
+        totalM: bSp.totalM,
+        stations: [
+          { name: '四河', norm: '四河', lngLat: bPts[0], u: 0 },
+          { name: '广都', norm: '广都', lngLat: bPts[1], u: 0.5 },
+          { name: '五根松', norm: '五根松', lngLat: bPts[2], u: 1.0 }
+        ]
+      };
+      registerStationLine('广都', '01');
+      registerStationLine('五根松', '01');
+
+      // Seed S3 exact AFC codes from user's station-sections
+      [['7321','福田'],['7323','资阳临空'],['7324','幸福大道'],['7325','苌弘广场'],['7326','宝台'],['7327','资阳北站']].forEach(([c, n]) => {
+        bindAfcCode('S3', c, n);
+      });
+    }
+
+    function matchAmapLine(ln, kn) {
+      const s = `${ln || ''} ${kn || ''}`;
+      if (/S3|资阳/i.test(s)) return 'S3';
+      if (/蓉2.*支|支线.*蓉2/.test(s)) return '102';
+      if (/蓉2/.test(s)) return '101';
+      const m = s.match(/(\d{1,2})\s*号线/);
+      return m ? m[1].padStart(2, '0') : null;
+    }
+
+    // Load Amap 5101_drw_chengdu.json FIRST BEFORE POLLING TRAINS so coordinates NEVER jump!
+    async function loadAmapFirst() {
+      const urls = ['/amap-subway', 'https://map.amap.com/service/subway?srhdata=5101_drw_chengdu.json'];
+      for (const url of urls) {
+        try {
+          const ctrl = new AbortController();
+          setTimeout(() => ctrl.abort(), 5000);
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (!Array.isArray(json?.l) || json.l.length === 0) continue;
+
+          const best = {};
+          let l1Branch = null;
+          json.l.forEach(item => {
+            const ln = matchAmapLine(item.ln, item.kn);
+            if (!ln || !linesRT[ln] || !Array.isArray(item.st) || item.st.length < 2) return;
+            if (ln === '01' && item.st.some(s => (s.n || '').includes('五根松'))) l1Branch = item;
+            if (!best[ln] || item.st.length > best[ln].st.length) best[ln] = item;
+          });
+
+          // Shared canonical WGS-84 coordinate for every station name (interchanges coincide to 6 decimals!)
+          Object.values(best).forEach(item => {
+            item.st.forEach(st => {
+              if (!st.sl || !st.n) return;
+              const [lng, lat] = st.sl.split(',').map(Number);
+              if (Number.isNaN(lng) || Number.isNaN(lat)) return;
+              const k = normName(st.n);
+              if (!canonicalCoord[k]) canonicalCoord[k] = gcj02ToWgs84(lng, lat);
+            });
+          });
+          if (l1Branch) {
+            l1Branch.st.forEach(st => {
+              if (!st.sl || !st.n) return;
+              const [lng, lat] = st.sl.split(',').map(Number);
+              const k = normName(st.n);
+              if (!canonicalCoord[k]) canonicalCoord[k] = gcj02ToWgs84(lng, lat);
+            });
+          }
+
+          let countLines = 0, countSt = 0;
+          Object.entries(best).forEach(([lineNo, item]) => {
+            const rt = linesRT[lineNo];
+            const pts = [], names = [];
+            item.st.forEach(st => {
+              if (!st.sl || !st.n) return;
+              const k = normName(st.n);
+              if (names.length > 0 && normName(names[names.length - 1]) === k) return; // dedupe 凤溪河->凤溪河
+              const [lng, lat] = st.sl.split(',').map(Number);
+              pts.push(canonicalCoord[k] || gcj02ToWgs84(lng, lat));
+              names.push(st.n);
+            });
+            if (pts.length < 2) return;
+
+            const splinePts = rt.isLoop ? [...pts, pts[0]] : pts;
+            const sp = buildSpline(splinePts, 10);
+            rt.samples = sp.samples;
+            rt.totalM = sp.totalM;
+            rt.stations = names.map((name, i) => {
+              const u = sp.samples[Math.min(sp.samples.length - 1, i * 10)].u;
+              const k = normName(name);
+              registerStationLine(name, lineNo);
+              return { name, norm: k, lngLat: pts[i], u, afcCode: null };
+            });
+            rt.byNorm = Object.fromEntries(rt.stations.map((s, idx) => [s.norm, { ...s, idx }]));
+            countLines++;
+            countSt += names.length;
+          });
+
+          // Build exact Line 1 branch (四河 -> 广都 -> 五根松)
+          if (l1Branch) {
+            const bPts = [], bNames = [], seen = new Set();
+            l1Branch.st.forEach(st => {
+              const k = normName(st.n);
+              if ((k === '四河' || k === '广都' || k === '五根松') && !seen.has(k)) {
+                seen.add(k);
+                const [lng, lat] = st.sl.split(',').map(Number);
+                bPts.push(canonicalCoord[k] || gcj02ToWgs84(lng, lat));
+                bNames.push(st.n);
+              }
+            });
+            if (bNames.length >= 2) {
+              if (normName(bNames[0]) === '五根松') { bPts.reverse(); bNames.reverse(); }
+              const bSp = buildSpline(bPts, 10);
+              linesRT['01'].branch = {
+                samples: bSp.samples,
+                totalM: bSp.totalM,
+                stations: bNames.map((name, i) => ({
+                  name, norm: normName(name), lngLat: bPts[i],
+                  u: bSp.samples[Math.min(bSp.samples.length - 1, i * 10)].u
+                }))
+              };
+            }
+          }
+
+          applyAllSpecialAfcCodes();
+          showToast(`高德真实坐标已就绪：${countLines} 条线 · ${countSt} 座车站`);
+          return true;
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // 3. AFC 4-DIGIT CODE BINDING & MONOTONIC PROPAGATION (xx20 / <20 / LOOP)
+    // =========================================================================
+    // Special AFC Station Codes: Line 2 East (0253-0259) & S3 Ziyang (7321-7327)
+    const SPECIAL_AFC_CODES = {
+      '02': {
+        '龙泉驿火车站': '0253',
+        '大面铺': '0254',
+        '连山坡': '0255',
+        '界牌': '0256',
+        '书房': '0257',
+        '龙平路': '0258',
+        '龙泉驿': '0259'
+      },
+      'S3': {
+        '福田': '7321',
+        '芦葭': '7322',
+        '资阳临空': '7323',
+        '幸福大道': '7324',
+        '苌弘广场': '7325',
+        '宝台': '7326',
+        '资阳北站': '7327'
+      }
+    };
+
+    function applySpecialAfcCodes(lineNo) {
+      const rt = linesRT[lineNo];
+      const spec = SPECIAL_AFC_CODES[lineNo];
+      if (!rt || !spec) return;
+      Object.entries(spec).forEach(([stName, codeStr]) => {
+        const k = normName(stName);
+        rt.codeToNorm[codeStr] = k;
+        const st = rt.stations.find(s => s.norm === k);
+        if (st) {
+          st.afcCode = codeStr;
+          st.afcLocked = true;
+          if (rt.byNorm[k]) {
+            rt.byNorm[k].afcCode = codeStr;
+            rt.byNorm[k].afcLocked = true;
+          }
+        }
+      });
+    }
+
+    function applyAllSpecialAfcCodes() {
+      Object.keys(SPECIAL_AFC_CODES).forEach(applySpecialAfcCodes);
+    }
+
+    function bindAfcCode(lineNo, code, stationName) {
+      const rt = linesRT[lineNo];
+      if (!rt || !code || !stationName) return;
+      const k = normName(stationName);
+      const codeStr = String(code);
+      const st = rt.stations.find(s => s.norm === k);
+      if (st && st.afcLocked) return; // preserve verified special AFC codes (e.g. Line 2 0253-0259)
+      rt.codeToNorm[codeStr] = k;
+      if (st) {
+        st.afcCode = codeStr;
+        if (rt.byNorm[k]) rt.byNorm[k].afcCode = codeStr;
+      }
+      if (lineNo === '01' && rt.branch) {
+        const bs = rt.branch.stations.find(s => s.norm === k);
+        if (bs) bs.afcCode = codeStr;
+      }
+    }
+
+    function propagateAfcCodes(lineNo) {
+      const rt = linesRT[lineNo];
+      if (!rt || rt.stations.length < 2) return;
+      applySpecialAfcCodes(lineNo);
+      const anchors = [];
+      rt.stations.forEach((st, idx) => {
+        if (st.afcCode && !st.afcLocked) {
+          const num = parseAfcInt(st.afcCode);
+          if (!Number.isNaN(num)) anchors.push({ idx, num, len: st.afcCode.length });
+        }
+      });
+      if (anchors.length < 2) return;
+
+      // Find any pair with exact ±1 AFC step per station
+      let step = 0, ref = anchors[0];
+      for (let i = 0; i < anchors.length - 1; i++) {
+        const a = anchors[i], b = anchors[i + 1];
+        const di = b.idx - a.idx, dn = b.num - a.num;
+        if (di !== 0 && Math.abs(dn / di) === 1) {
+          step = dn > 0 ? 1 : -1;
+          ref = a;
+          break;
+        }
+      }
+      if (step === 0 || rt.isLoop) return;
+
+      rt.stations.forEach((st, idx) => {
+        if (!st.afcCode && !st.afcLocked) {
+          const n = ref.num + (idx - ref.idx) * step;
+          if (n > 0) {
+            const c = String(n).padStart(ref.len, '0');
+            st.afcCode = c;
+            if (rt.byNorm[st.norm]) rt.byNorm[st.norm].afcCode = c;
+            rt.codeToNorm[c] = st.norm;
+          }
+        }
+      });
+    }
+    applyAllSpecialAfcCodes();
+
+    // =========================================================================
+    // 4. CLEAN FORWARD-ONLY TRAIN ENGINE + 1s CONCURRENCY-POOLED API POLLING
+    // =========================================================================
+    const state = {
+      apiBase: 'https://app.cdmetro.chengdurail.cn',
+      pollIntervalMs: 1000,
+      isPolling: true,
+      pollTimer: null,
+      activeLineFilter: 'all',
+      dirFilter: 'all',
+      searchQuery: '',
+      selectedTrainKey: null,
+      selectedStation: null, // { lineNo, name, lngLat }
+      followTrainKey: null,
+      showBuildings: true,
+      undergroundMode: false,
+      is2D: false,
+      basemapMode: 'sat',
+      showLabels: true,
+      trains: new Map(),     // key: `${lineNo}:${trainId}`
+      detailsCache: new Map(),
+      sectionLoads: {},
+      pisCache: {},
+      lastSyncText: '--:--:--',
+      lastSyncMs: 0
+    };
+
+    function isBranchSeg(lineNo, s1, s2) {
+      if (lineNo !== '01') return false;
+      const n1 = normName(s1), n2 = normName(s2);
+      return n1 === '广都' || n1 === '五根松' || n2 === '广都' || n2 === '五根松';
+    }
+
+    function lookupStationU(rt, onBranch, name) {
+      const k = normName(name);
+      if (onBranch && rt.branch) {
+        const bs = rt.branch.stations.find(s => s.norm === k);
+        return bs ? bs.u : null;
+      }
+      const st = rt.byNorm[k];
+      return st ? st.u : null;
+    }
+
+    function ingestLineTrains(lineNo, payload) {
+      const rt = linesRT[lineNo];
+      const list = payload?.data?.list;
+      if (!rt || !Array.isArray(list)) return 0;
+
+      const seen = new Set();
+      let count = 0;
+      const now = performance.now();
+      let learnedCode = false;
+
+      list.forEach(group => {
+        const dir = String(group.direction || '01');
+        (group.trainsLos || []).forEach(raw => {
+          count++;
+          const tid = String(raw.trainId);
+          const key = `${lineNo}:${tid}`;
+          seen.add(key);
+
+          if (raw.trainStationNo && raw.trainStationName) {
+            if (!rt.codeToNorm[raw.trainStationNo]) learnedCode = true;
+            bindAfcCode(lineNo, raw.trainStationNo, raw.trainStationName);
+          }
+          if (raw.trainNextStationNo && raw.trainNextStationName) {
+            if (!rt.codeToNorm[raw.trainNextStationNo]) learnedCode = true;
+            bindAfcCode(lineNo, raw.trainNextStationNo, raw.trainNextStationName);
+          }
+
+          const curName = raw.trainStationName || rt.codeToNorm[raw.trainStationNo] || '';
+          const nextName = raw.trainNextStationName || (raw.trainNextStationNo ? rt.codeToNorm[raw.trainNextStationNo] : '') || '';
+          const onBranch = isBranchSeg(lineNo, curName, nextName);
+
+          const uCur = lookupStationU(rt, onBranch, curName);
+          const uNext = nextName ? lookupStationU(rt, onBranch, nextName) : null;
+          if (uCur === null) return; // Ignore unmapped ghost
+
+          // Determine EXACT forward sign along spline from real (curStation -> nextStation)!
+          let sign;
+          if (uNext !== null && Math.abs(uNext - uCur) > 1e-6) {
+            let diff = uNext - uCur;
+            // Ring Line 7 wrap-around shortest arc
+            if (rt.isLoop && Math.abs(diff) > 0.5) diff = diff > 0 ? diff - 1 : diff + 1;
+            sign = diff > 0 ? 1 : -1;
+            if (!onBranch) {
+              if (dir === '01') rt.dir01Sign = sign;
+              else if (dir === '02') rt.dir01Sign = -sign;
+            }
+          } else {
+            const base = rt.dir01Sign ?? 1;
+            sign = dir === '01' ? base : -base;
+          }
+
+          const axleCount = Math.max(1, Number(raw.axleCount) || 3);
+          const sequence = Math.max(0, Math.min(axleCount - 1, Number(raw.sequence) || 0));
+          const spanU = (uNext !== null) ? (() => {
+            let d = uNext - uCur;
+            if (rt.isLoop && Math.abs(d) > 0.5) d = d > 0 ? d - 1 : d + 1;
+            return Math.abs(d);
+          })() : 0;
+
+          const activeTotalM = (onBranch && rt.branch) ? rt.branch.totalM : rt.totalM;
+          const apiSegM = rt.segDistM[`${raw.trainStationNo}-${raw.trainNextStationNo}`] || (spanU * activeTotalM) || 1200;
+
+          const blockStartFrac = sequence / axleCount;
+          const blockEndFrac = Math.min(0.98, (sequence + 0.96) / axleCount);
+          const wrapU = (val) => rt.isLoop ? ((val % 1) + 1) % 1 : Math.max(0, Math.min(1, val));
+
+          const uBlockStart = wrapU(uCur + sign * spanU * blockStartFrac);
+          const uBlockEnd = wrapU(uCur + sign * spanU * blockEndFrac);
+
+          const prev = state.trains.get(key);
+          const cached = state.detailsCache.get(key);
+          const expressType = Number(cached?.expressType ?? raw.expressType ?? 0);
+          const trainType = Number(cached?.trainType ?? raw.trainType ?? 0);
+          const themeName = cached?.themeName || raw.themeName || '普通列车';
+
+          let curU = uBlockStart;
+          let estSpeedMps = prev ? prev.estSpeedMps : Math.min(rt.maxV * 0.72, 18.5);
+          let speedMps = prev ? prev.speedMps : (sequence > 0 ? estSpeedMps * 0.7 : 0);
+          let blockEnterMs = prev ? prev.blockEnterMs : now;
+
+          if (prev && prev.onBranch === onBranch) {
+            const sameSeg = prev.trainStationNo === raw.trainStationNo && prev.trainNextStationNo === raw.trainNextStationNo;
+            const changedBlock = !sameSeg || prev.sequence !== sequence;
+
+            if (changedBlock) {
+              const dt = (now - prev.blockEnterMs) / 1000;
+              if (dt >= 2 && dt <= 160) {
+                const obsV = Math.max(5.5, Math.min(rt.maxV, (apiSegM / axleCount) / dt));
+                estSpeedMps = estSpeedMps * 0.5 + obsV * 0.5;
+              }
+              blockEnterMs = now;
+            }
+
+            // FORWARD-ONLY CONTINUITY: compute signed progress of prev.u relative to uBlockStart along travel sign!
+            let aheadOfStart = (prev.u - uBlockStart) * sign;
+            if (rt.isLoop) {
+              if (aheadOfStart > 0.5) aheadOfStart -= 1;
+              if (aheadOfStart < -0.5) aheadOfStart += 1;
+            }
+            const blockWidthU = spanU * (blockEndFrac - blockStartFrac);
+
+            if (sameSeg && aheadOfStart >= -0.002 && aheadOfStart <= blockWidthU + 0.015) {
+              // Already smoothly inside this block -> NEVER jump backward!
+              curU = prev.u;
+            } else if (!sameSeg && Math.abs(aheadOfStart) < spanU * 1.4 && aheadOfStart <= 0.005) {
+              // Just crossed into next station seamlessly -> keep gliding forward from prev.u if very close!
+              curU = (aheadOfStart > -spanU * 0.25) ? prev.u : uBlockStart;
+            } else {
+              // Real jump or fresh lock
+              curU = uBlockStart;
+            }
+          }
+
+          state.trains.set(key, {
+            key, lineNo, lineName: rt.name, lineColor: rt.color, lineGlow: rt.glow,
+            cars: rt.cars, maxV: rt.maxV, isLoop: !!rt.isLoop,
+            direction: dir, sign, onBranch,
+            trainId: tid,
+            trainNo: String(raw.trainNo || raw.compAxle || tid),
+            compAxle: String(raw.compAxle || '--'),
+            groupId: String(raw.groupId || '--'),
+            trainStationNo: raw.trainStationNo || '--',
+            trainStationName: curName || '--',
+            trainNextStationNo: raw.trainNextStationNo || null,
+            trainNextStationName: nextName || null,
+            startStationName: cached?.startStationName || '',
+            endStationName: cached?.endStationName || '',
+            endStationNo: cached?.endStationNo || '',
+            axleCount, sequence, apiSegM,
+            uCur, uNext, spanU, uBlockStart, uBlockEnd,
+            u: curU,
+            speedMps,
+            estSpeedMps,
+            phase: expressType > 0 ? '直达通过' : (sequence === 0 ? '进出站' : '区间巡航'),
+            blockEnterMs,
+            expressType, trainType, themeName,
+            updatedAt: now
+          });
+        });
+      });
+
+      for (const [k, tr] of state.trains.entries()) {
+        if (tr.lineNo === lineNo && !seen.has(k)) {
+          state.trains.delete(k);
+          if (trainMarkers[k]) { trainMarkers[k].remove(); delete trainMarkers[k]; }
+          if (threeLayer) threeLayer.removeTrain(k);
+        }
+      }
+
+      if (learnedCode) propagateAfcCodes(lineNo);
+      rt.trainCount = count;
+      rt.status = 'ok';
+      return count;
+    }
+
+    // ULTRA-CLEAN FORWARD-ONLY 60FPS KINEMATICS (NO FREEZING, NO BACKWARD JUMPS!)
+    function stepKinematics(dtSec, now) {
+      const dt = Math.min(dtSec, 0.08);
+      for (const tr of state.trains.values()) {
+        if (!tr.trainNextStationName || tr.uNext === null || tr.spanU <= 0) {
+          tr.speedMps = 0;
+          tr.phase = '终点折返';
+          continue;
+        }
+        const rt = linesRT[tr.lineNo];
+        const activeTotalM = (tr.onBranch && rt.branch) ? rt.branch.totalM : rt.totalM;
+        if (!activeTotalM) continue;
+
+        const isExp = tr.expressType > 0;
+        const secInBlock = (now - tr.blockEnterMs) / 1000;
+
+        // Brief realistic 4s station stop only for non-express trains at sequence 0
+        if (!isExp && tr.sequence === 0 && secInBlock < 4.0) {
+          tr.speedMps = Math.max(0, tr.speedMps - 1.5 * dt);
+          tr.phase = '停站上下客';
+          continue;
+        }
+
+        // Remaining u to blockEnd & to nextStation strictly along +tr.sign
+        let remBlockU = (tr.uBlockEnd - tr.u) * tr.sign;
+        let remStU = (tr.uNext - tr.u) * tr.sign;
+        if (tr.isLoop) {
+          if (remBlockU > 0.5) remBlockU -= 1; else if (remBlockU < -0.5) remBlockU += 1;
+          if (remStU > 0.5) remStU -= 1; else if (remStU < -0.5) remStU += 1;
+        }
+
+        const remBlockM = remBlockU * activeTotalM;
+        const remStM = remStU * activeTotalM;
+
+        if (remBlockM <= 2) {
+          // Gently hold at front of block waiting for next 1s API block advance (NEVER move backward!)
+          tr.speedMps = isExp ? tr.estSpeedMps * 0.6 : Math.max(0, tr.speedMps - 1.2 * dt);
+          tr.phase = isExp ? '直达巡航' : '区间运行';
+          continue;
+        }
+
+        const a = 1.0; // m/s^2
+        const vTarget = isExp ? Math.min(tr.maxV, Math.max(tr.estSpeedMps, tr.maxV * 0.85)) : tr.estSpeedMps;
+        const brakeDist = (tr.speedMps * tr.speedMps) / (2 * a);
+        const isLastBlock = tr.sequence >= tr.axleCount - 1;
+
+        if (!isExp && isLastBlock && remStM <= brakeDist + 30) {
+          tr.speedMps = Math.max(2.0, tr.speedMps - a * dt);
+          tr.phase = '匀减速进站';
+        } else if (tr.speedMps < vTarget - 0.3) {
+          tr.speedMps = Math.min(vTarget, tr.speedMps + a * dt);
+          tr.phase = isExp ? '直达加速' : '匀加速出站';
+        } else {
+          tr.speedMps = vTarget;
+          tr.phase = isExp ? '直达通过' : '匀速巡航';
+        }
+
+        const stepM = Math.min(remBlockM, tr.speedMps * dt);
+        const stepU = stepM / activeTotalM;
+        let nextU = tr.u + tr.sign * stepU;
+        if (tr.isLoop) nextU = ((nextU % 1) + 1) % 1;
+        else nextU = Math.max(0, Math.min(1, nextU));
+        tr.u = nextU;
+      }
+    }
+
+    // Concurrency Pool (5 workers -> zero HTTP/1.1 6-socket queue aborts!)
+    async function runPool(items, limit, fn) {
+      const out = new Array(items.length);
+      let idx = 0;
+      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (idx < items.length) {
+          const i = idx++;
+          out[i] = await fn(items[i], i);
+        }
+      }));
+      return out;
+    }
+
+    async function fetchLineDistances(lineNo) {
+      const rt = linesRT[lineNo];
+      if (!rt || rt.distLoaded) return;
+      try {
+        const ctrl = new AbortController();
+        setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch(`${state.apiBase}/op/station-distance?lineNo=${encodeURIComponent(lineNo)}`, { signal: ctrl.signal });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (Array.isArray(json?.data)) {
+          json.data.forEach(s => {
+            const a = String(s.startStation), b = String(s.endStation), d = Number(s.distance) || 1100;
+            rt.segDistM[`${a}-${b}`] = d;
+            rt.segDistM[`${b}-${a}`] = d;
+          });
+          rt.distLoaded = true;
+        }
+      } catch (_) {}
+    }
+
+    async function fetchSectionLoads() {
+      try {
+        const ctrl = new AbortController();
+        setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch(`${state.apiBase}/op/station-sections?activityId=1`, { signal: ctrl.signal, cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        const codes = json?.data?.sectionCodes, loads = json?.data?.sectionLoads;
+        if (Array.isArray(codes) && Array.isArray(loads)) {
+          const m = {};
+          for (let i = 0; i < codes.length; i++) m[String(codes[i])] = Number(loads[i]);
+          state.sectionLoads = m;
+          if (state.selectedStation) renderStationInspector();
+        }
+      } catch (_) {}
+    }
+
+    const detailBusy = new Set();
+    async function fetchTrainDetail(tr, force = false) {
+      const cached = state.detailsCache.get(tr.key);
+      if (!force && cached && (performance.now() - cached.at < 20000)) return;
+      if (detailBusy.has(tr.key)) return;
+      detailBusy.add(tr.key);
+      try {
+        const ctrl = new AbortController();
+        setTimeout(() => ctrl.abort(), 3000);
+        const url = `${state.apiBase}/op/trains/location?lineNo=${encodeURIComponent(tr.lineNo)}&direction=${encodeURIComponent(tr.direction)}&trainId=${encodeURIComponent(tr.trainId)}`;
+        const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data) {
+            const d = {
+              startStationNo: json.data.startStationNo || '',
+              startStationName: json.data.startStationName || '',
+              endStationNo: json.data.endStationNo || '',
+              endStationName: json.data.endStationName || '',
+              themeName: json.data.themeName || tr.themeName || '普通列车',
+              trainType: Number(json.data.trainType ?? tr.trainType ?? 0),
+              expressType: Number(json.data.expressType ?? tr.expressType ?? 0),
+              duration: Number(json.data.duration ?? 0),
+              at: performance.now()
+            };
+            state.detailsCache.set(tr.key, d);
+            if (d.startStationNo && d.startStationName) bindAfcCode(tr.lineNo, d.startStationNo, d.startStationName);
+            if (d.endStationNo && d.endStationName) bindAfcCode(tr.lineNo, d.endStationNo, d.endStationName);
+            propagateAfcCodes(tr.lineNo);
+            const live = state.trains.get(tr.key);
+            if (live) {
+              Object.assign(live, d);
+              updateTrainMarkerHTML(live);
+              if (state.selectedTrainKey === tr.key) renderTrainInspector(live);
+            }
+          }
+        }
+      } catch (_) {} finally { detailBusy.delete(tr.key); }
+    }
+
+    async function fetchOfficialPIS(lineNo, afcCode) {
+      if (!afcCode) return;
+      await Promise.allSettled(['01', '02'].map(async dir => {
+        try {
+          const ctrl = new AbortController();
+          setTimeout(() => ctrl.abort(), 3000);
+          const url = `${state.apiBase}/op/trains/direction-nearby-station?lineNo=${encodeURIComponent(lineNo)}&direction=${dir}&stationNo=${encodeURIComponent(afcCode)}`;
+          const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+          if (!res.ok) return;
+          const json = await res.json();
+          if (json?.code === 0 && json.data) state.pisCache[`${lineNo}:${dir}:${afcCode}`] = json.data;
+        } catch (_) {}
+      }));
+      if (state.selectedStation) renderStationInspector();
+    }
+
+    async function pollLine(lineNo) {
+      const rt = linesRT[lineNo];
+      if (!rt || rt.inFlight) return rt?.status === 'ok';
+      rt.inFlight = true;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      try {
+        const res = await fetch(`${state.apiBase}/op/trains/all-locations?lineNo=${encodeURIComponent(lineNo)}`, {
+          cache: 'no-store', signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json?.data && Array.isArray(json.data.list)) {
+          ingestLineTrains(lineNo, json);
+          return true;
+        }
+        throw new Error(json?.msg || '空列表');
+      } catch (e) {
+        clearTimeout(timer);
+        rt.status = 'error';
+        return false;
+      } finally {
+        rt.inFlight = false;
+      }
+    }
+
+    let detailCursor = 0;
+    async function pollAllOnce() {
+      const t0 = performance.now();
+      const targets = (state.activeLineFilter === 'all' || state.selectedStation)
+        ? LINES_CFG.map(l => l.lineNo)
+        : [state.activeLineFilter];
+
+      const res = await runPool(targets, 5, ln => pollLine(ln));
+      const ok = res.filter(Boolean).length;
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      state.lastSyncMs = Math.round(performance.now() - t0);
+      state.lastSyncText = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+      document.getElementById('kpiLastSync').textContent = state.lastSyncText;
+      document.getElementById('kpiOnlineLines').textContent = String(LINES_CFG.filter(l => linesRT[l.lineNo].status === 'ok').length);
+      const badge = document.getElementById('liveStatusBadge');
+      const dot = document.getElementById('liveStatusDot');
+      const txt = document.getElementById('liveStatusText');
+      if (ok > 0) {
+        badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot';
+        txt.textContent = `实时在线 · ${ok}/${targets.length} 线 · ${state.lastSyncMs}ms`;
+        document.getElementById('apiDiagnosticLog').textContent = `[${state.lastSyncText}] 在线 ${ok}/${targets.length} 线，实时列车 ${state.trains.size} 列 (${state.lastSyncMs}ms)`;
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/35';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        txt.textContent = '等待接口连接';
+      }
+
+      syncTrainMarkers();
+      renderLineChips();
+      renderTrainList();
+      if (state.selectedStation) renderStationInspector();
+      else if (state.selectedTrainKey && state.trains.has(state.selectedTrainKey)) renderTrainInspector(state.trains.get(state.selectedTrainKey));
+
+      // Gently enrich 2 trains per cycle with /op/trains/location (小交路终点/主题车/直达车)
+      const arr = Array.from(state.trains.values());
+      for (let i = 0; i < Math.min(2, arr.length); i++) {
+        fetchTrainDetail(arr[(detailCursor + i) % arr.length], false);
+      }
+      detailCursor = (detailCursor + 2) % Math.max(1, arr.length);
+    }
+
+    function startPolling() {
+      stopPolling();
+      state.isPolling = true;
+      updatePollUI();
+      fetchSectionLoads();
+      const loop = async () => {
+        if (!state.isPolling) return;
+        const t = performance.now();
+        await pollAllOnce();
+        if (!state.isPolling) return;
+        state.pollTimer = setTimeout(loop, Math.max(150, state.pollIntervalMs - (performance.now() - t)));
+      };
+      loop();
+    }
+
+    function stopPolling() {
+      if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; }
+      state.isPolling = false;
+      updatePollUI();
+    }
+
+    function updatePollUI() {
+      const btn = document.getElementById('btnTogglePoll'), txt = document.getElementById('pollBtnText');
+      btn.className = state.isPolling
+        ? 'px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition'
+        : 'px-2.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] font-semibold flex items-center gap-1 shrink-0 transition';
+      txt.textContent = state.isPolling ? `${state.pollIntervalMs / 1000}s 轮询中` : '已暂停';
+    }
+
+    // =========================================================================
+    // 5. UNIFIED MAPLIBRE GL 3D MAP + DUAL RAILS + THREE.JS 3D ARTICULATED TRAINS
+    // =========================================================================
+    let map = null, threeLayer = null, stationMarkers = [], trainMarkers = {};
+    let lastFrameMs = performance.now();
+
+    function buildCBDGeoJSON() {
+      const hubs = [
+        [104.0638,30.6598,20,0.008,185],[104.0790,30.6545,26,0.009,245],
+        [104.0685,30.5800,24,0.011,220],[104.0440,30.5550,18,0.010,165],
+        [104.1370,30.6315,16,0.009,145]
+      ];
+      let seed = 510100;
+      const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+      const feats = [];
+      hubs.forEach(([clng, clat, cnt, sp, maxH]) => {
+        for (let i = 0; i < cnt; i++) {
+          const a = rand() * Math.PI * 2, r = (0.18 + rand() * 0.82) * sp;
+          const lng = clng + Math.cos(a) * r * 1.15, lat = clat + Math.sin(a) * r;
+          const dw = (15 + rand() * 22) / METERS_PER_DEG_LNG, dh = (15 + rand() * 22) / METERS_PER_DEG_LAT;
+          const h = Math.round(45 + Math.pow(rand(), 1.4) * (maxH - 45));
+          feats.push({
+            type: 'Feature',
+            properties: { height: h, color: h > 160 ? '#38bdf8' : (h > 105 ? '#64748b' : '#334155') },
+            geometry: { type: 'Polygon', coordinates: [[[lng-dw,lat-dh],[lng+dw,lat-dh],[lng+dw,lat+dh],[lng-dw,lat+dh],[lng-dw,lat-dh]]] }
+          });
+        }
+      });
+      return { type: 'FeatureCollection', features: feats };
+    }
+
+    function createThreeLayer() {
+      const origin = [104.06386, 30.65987];
+      const oMerc = maplibregl.MercatorCoordinate.fromLngLat(origin, 0);
+      const mScale = oMerc.meterInMercatorCoordinateUnits();
+
+      const bodyGeo = new THREE.BoxGeometry(4.4, 19.2, 4.2);
+      const roofGeo = new THREE.BoxGeometry(3.6, 18.4, 0.7);
+      const acGeo = new THREE.BoxGeometry(2.3, 4.2, 0.6);
+      const stripeGeo = new THREE.BoxGeometry(4.56, 19.3, 1.05);
+      const winGeo = new THREE.BoxGeometry(4.52, 16.4, 1.45);
+      const gwGeo = new THREE.BoxGeometry(3.2, 2.2, 3.4);
+      const noseGeo = new THREE.BoxGeometry(4.2, 2.6, 3.7);
+      const wsGeo = new THREE.BoxGeometry(3.5, 0.5, 1.6);
+      const lampGeo = new THREE.BoxGeometry(3.2, 0.5, 0.7);
+
+      const shellMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.35, roughness: 0.25, side: THREE.DoubleSide });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.3, roughness: 0.45, side: THREE.DoubleSide });
+      const winMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.12, side: THREE.DoubleSide });
+      const gwMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8, side: THREE.DoubleSide });
+      const headMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide });
+      const tailMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, side: THREE.DoubleSide });
+      const stripeMats = {};
+
+      const getStripe = hex => {
+        if (!stripeMats[hex]) stripeMats[hex] = new THREE.MeshStandardMaterial({ color: new THREE.Color(hex), emissive: new THREE.Color(hex), emissiveIntensity: 0.65, side: THREE.DoubleSide });
+        return stripeMats[hex];
+      };
+
+      function buildCar(hex, role) {
+        const g = new THREE.Group();
+        const b = new THREE.Mesh(bodyGeo, shellMat); b.position.z = 2.4; g.add(b);
+        const r = new THREE.Mesh(roofGeo, roofMat); r.position.z = 4.75; g.add(r);
+        [-4.8, 4.8].forEach(y => { const ac = new THREE.Mesh(acGeo, roofMat); ac.position.set(0, y, 5.25); g.add(ac); });
+        const st = new THREE.Mesh(stripeGeo, getStripe(hex)); st.position.z = 1.75; g.add(st);
+        const w = new THREE.Mesh(winGeo, winMat); w.position.z = 3.25; g.add(w);
+        if (role !== 'tail') { const gw = new THREE.Mesh(gwGeo, gwMat); gw.position.set(0, -10.4, 2.2); g.add(gw); }
+        if (role === 'head' || role === 'tail') {
+          const s = role === 'head' ? 1 : -1;
+          const n = new THREE.Mesh(noseGeo, shellMat); n.position.set(0, s * 10.6, 2.15); g.add(n);
+          const ws = new THREE.Mesh(wsGeo, winMat); ws.position.set(0, s * 11.85, 3.05); g.add(ws);
+          const l = new THREE.Mesh(lampGeo, role === 'head' ? headMat : tailMat); l.position.set(0, s * 11.95, 1.5); g.add(l);
+        }
+        return g;
+      }
+
+      return {
+        id: 'three-trains-layer', type: 'custom', renderingMode: '3d',
+        meshes: new Map(), _frame: 0,
+
+        onAdd(m, gl) {
+          this.map = m; this.camera = new THREE.Camera(); this.scene = new THREE.Scene();
+          this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+          this.scene.add(new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 0.85));
+          const d1 = new THREE.DirectionalLight(0xffffff, 1.0); d1.position.set(140, -180, 320); this.scene.add(d1);
+          const d2 = new THREE.DirectionalLight(0x93c5fd, 0.55); d2.position.set(-200, 140, 160); this.scene.add(d2);
+          this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
+          this.renderer.autoClear = false;
+        },
+
+        removeTrain(key) {
+          const e = this.meshes.get(key);
+          if (!e) return;
+          e.cars.forEach(c => this.scene.remove(c));
+          this.meshes.delete(key);
+        },
+
+        ensureTrain(tr) {
+          let e = this.meshes.get(tr.key);
+          if (!e) {
+            const cnt = Math.min(6, Math.max(4, tr.cars || 6));
+            const cars = Array.from({ length: cnt }, (_, i) => {
+              const mesh = buildCar(tr.lineColor, i === 0 ? 'head' : (i === cnt - 1 ? 'tail' : 'mid'));
+              this.scene.add(mesh);
+              return mesh;
+            });
+            e = { cars };
+            this.meshes.set(tr.key, e);
+          }
+          return e;
+        },
+
+        render(gl, matrix) {
+          const now = performance.now();
+          const dt = (now - lastFrameMs) / 1000;
+          lastFrameMs = now;
+          stepKinematics(dt, now);
+
+          this._frame++;
+          const busy = this.map.isZooming() || this.map.isMoving();
+          const doDom = !busy && (this._frame % 4 === 0);
+          const zoom = this.map.getZoom();
+          const vScale = Math.max(1.75, Math.min(5.0, Math.pow(2, 13.8 - zoom)));
+          const spacingM = 21.4 * vScale;
+          let followPt = null;
+
+          for (const tr of state.trains.values()) {
+            const rt = linesRT[tr.lineNo];
+            if (!rt) continue;
+            const vis = (state.activeLineFilter === 'all' || state.activeLineFilter === tr.lineNo) &&
+                        (state.dirFilter === 'all' || state.dirFilter === tr.direction);
+            const entry = this.ensureTrain(tr);
+            const mk = trainMarkers[tr.key];
+
+            if (!vis) {
+              entry.cars.forEach(c => { c.visible = false; });
+              if (mk && doDom) mk.getElement().style.display = 'none';
+              continue;
+            }
+
+            const samples = (tr.onBranch && rt.branch) ? rt.branch.samples : rt.samples;
+            const totalM = (tr.onBranch && rt.branch) ? rt.branch.totalM : rt.totalM;
+            const offsetM = tr.sign > 0 ? 11 : -11;
+            const head = sampleSpline(samples, tr.u, offsetM);
+            if (!head) continue;
+
+            const isSel = state.selectedTrainKey === tr.key;
+            if (mk && doDom) {
+              const showTag = state.showLabels && (isSel || state.activeLineFilter !== 'all' || zoom >= 12.6);
+              mk.getElement().style.display = showTag ? 'inline-flex' : 'none';
+              if (showTag) {
+                mk.setLngLat([head.lng, head.lat]);
+                mk.getElement().classList.toggle('selected', isSel);
+              }
+            }
+            if (state.followTrainKey === tr.key) followPt = [head.lng, head.lat];
+
+            const uPerM = totalM > 0 ? 1 / totalM : 0.00002;
+            const cScale = isSel ? vScale * 1.25 : vScale;
+
+            entry.cars.forEach((car, idx) => {
+              let cu = tr.u - tr.sign * (idx * spacingM * uPerM);
+              if (tr.isLoop) cu = ((cu % 1) + 1) % 1;
+              const samp = sampleSpline(samples, cu, offsetM);
+              if (!samp) { car.visible = false; return; }
+              car.visible = true;
+              const mc = maplibregl.MercatorCoordinate.fromLngLat([samp.lng, samp.lat], 0);
+              car.position.set((mc.x - oMerc.x) / mScale, (oMerc.y - mc.y) / mScale, 1.2);
+              car.rotation.set(0, 0, Math.atan2(-(samp.ux * tr.sign), samp.uy * tr.sign));
+              car.scale.set(cScale, cScale, cScale);
+            });
+          }
+
+          if (followPt) this.map.easeTo({ center: followPt, duration: 80, easing: t => t });
+
+          const m = new THREE.Matrix4().fromArray(matrix);
+          const l = new THREE.Matrix4().makeTranslation(oMerc.x, oMerc.y, oMerc.z).scale(new THREE.Vector3(mScale, -mScale, mScale));
+          this.camera.projectionMatrix = m.multiply(l);
+          this.renderer.resetState();
+          this.renderer.render(this.scene, this.camera);
+          this.map.triggerRepaint();
+        }
+      };
+    }
+
+    function buildTracksGeoJSON() {
+      const feats = [];
+      LINES_CFG.forEach(cfg => {
+        const rt = linesRT[cfg.lineNo];
+        feats.push(
+          { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'bed', color: cfg.color, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: rt.samples.map(s => [s.lng, s.lat]) } },
+          { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'rail', color: cfg.color, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: offsetLineCoords(rt.samples, 11) } },
+          { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'rail', color: cfg.glow, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: offsetLineCoords(rt.samples, -11) } }
+        );
+        if (rt.branch) {
+          feats.push(
+            { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'bed', color: cfg.color, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: rt.branch.samples.map(s => [s.lng, s.lat]) } },
+            { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'rail', color: cfg.color, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: offsetLineCoords(rt.branch.samples, 11) } },
+            { type: 'Feature', properties: { lineNo: cfg.lineNo, kind: 'rail', color: cfg.glow, glow: cfg.glow }, geometry: { type: 'LineString', coordinates: offsetLineCoords(rt.branch.samples, -11) } }
+          );
+        }
+      });
+      return { type: 'FeatureCollection', features: feats };
+    }
+
+    function buildStationsGeoJSON() {
+      const feats = [];
+      LINES_CFG.forEach(cfg => {
+        if (state.activeLineFilter !== 'all' && state.activeLineFilter !== cfg.lineNo) return;
+        const rt = linesRT[cfg.lineNo];
+        rt.stations.forEach(st => {
+          const xfer = (stationToLines[st.norm] || [cfg.lineNo]).length > 1 ? 1 : 0;
+          feats.push({ type: 'Feature', properties: { lineNo: cfg.lineNo, name: st.name, color: cfg.color, isXfer: xfer }, geometry: { type: 'Point', coordinates: st.lngLat } });
+        });
+        if (cfg.lineNo === '01' && rt.branch) {
+          rt.branch.stations.forEach(bs => {
+            if (bs.norm === '四河') return;
+            feats.push({ type: 'Feature', properties: { lineNo: '01', name: bs.name, color: cfg.color, isXfer: 0 }, geometry: { type: 'Point', coordinates: bs.lngLat } });
+          });
+        }
+      });
+      return { type: 'FeatureCollection', features: feats };
+    }
+
+    function applyLineFocus() {
+      if (!map || !map.getLayer('metro-tracks-core')) return;
+      const ln = state.activeLineFilter;
+      if (ln === 'all') {
+        map.setPaintProperty('metro-tracks-core', 'line-opacity', 0.96);
+        map.setPaintProperty('metro-tracks-bed', 'line-opacity', 0.72);
+        map.setPaintProperty('metro-tracks-glow', 'line-opacity', state.undergroundMode ? 0.65 : 0.35);
+      } else {
+        map.setPaintProperty('metro-tracks-core', 'line-opacity', ['case', ['==', ['get', 'lineNo'], ln], 1.0, 0.14]);
+        map.setPaintProperty('metro-tracks-bed', 'line-opacity', ['case', ['==', ['get', 'lineNo'], ln], 0.92, 0.1]);
+        map.setPaintProperty('metro-tracks-glow', 'line-opacity', ['case', ['==', ['get', 'lineNo'], ln], 0.82, 0.05]);
+      }
+      if (map.getSource('metro-stations')) map.getSource('metro-stations').setData(buildStationsGeoJSON());
+      rebuildStationMarkers();
+    }
+
+    function rebuildStationMarkers() {
+      stationMarkers.forEach(m => m.remove());
+      stationMarkers = [];
+      if (!map || !state.showLabels) return;
+
+      if (state.activeLineFilter === 'all') {
+        HUB_NAMES.forEach(hName => {
+          const k = normName(hName);
+          const coord = canonicalCoord[k] || Object.values(linesRT).map(r => r.byNorm[k]?.lngLat).find(Boolean);
+          const lines = stationToLines[k] || [];
+          if (!coord || lines.length === 0) return;
+          const el = document.createElement('div');
+          el.className = 'station-pill-marker' + (lines.length > 1 ? ' xfer' : '');
+          el.innerHTML = `<span>${hName}</span>` + lines.map(l => `<span style="display:inline-block;width:6px;height:6px;border-radius:999px;background:${linesRT[l]?.color || '#94a3b8'};"></span>`).join('');
+          el.addEventListener('click', ev => { ev.stopPropagation(); selectStation(lines[0], hName, coord); });
+          stationMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [8, 0] }).setLngLat(coord).addTo(map));
+        });
+      } else {
+        const rt = linesRT[state.activeLineFilter];
+        const allSt = [...rt.stations, ...(rt.branch ? rt.branch.stations.filter(s => s.norm !== '四河') : [])];
+        allSt.forEach(st => {
+          const lines = stationToLines[st.norm] || [rt.lineNo];
+          const el = document.createElement('div');
+          el.className = 'station-pill-marker' + (lines.length > 1 ? ' xfer' : '') + (state.selectedStation?.name === st.name ? ' selected' : '');
+          el.innerHTML = `<span>${st.name}</span>` + lines.map(l => `<span style="display:inline-block;width:6px;height:6px;border-radius:999px;background:${linesRT[l]?.color || '#94a3b8'};"></span>`).join('');
+          el.addEventListener('click', ev => { ev.stopPropagation(); selectStation(rt.lineNo, st.name, st.lngLat); });
+          stationMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [10, 0] }).setLngLat(st.lngLat).addTo(map));
+        });
+      }
+    }
+
+    function formatTrainTag(tr) {
+      const isTheme = tr.trainType === 1 || (tr.themeName && tr.themeName !== '普通列车');
+      const isExp = tr.expressType > 0;
+      return `<span>${tr.trainNo}</span>${isExp ? '<span style="background:#f97316;padding:0 3px;border-radius:3px;font-size:9px;">直达</span>' : ''}${isTheme ? `<span style="color:#fde047;">★${tr.themeName}</span>` : ''}`;
+    }
+
+    function updateTrainMarkerHTML(tr) {
+      const mk = trainMarkers[tr.key];
+      if (!mk) return;
+      const el = mk.getElement();
+      const isTheme = tr.trainType === 1 || (tr.themeName && tr.themeName !== '普通列车');
+      el.style.borderColor = isTheme ? '#fde047' : 'rgba(255,255,255,0.82)';
+      el.innerHTML = formatTrainTag(tr);
+    }
+
+    function syncTrainMarkers() {
+      if (!map) return;
+      for (const tr of state.trains.values()) {
+        if (!trainMarkers[tr.key]) {
+          const rt = linesRT[tr.lineNo];
+          const samples = (tr.onBranch && rt.branch) ? rt.branch.samples : rt.samples;
+          const p = sampleSpline(samples, tr.u, tr.sign > 0 ? 11 : -11);
+          if (!p) continue;
+          const el = document.createElement('div');
+          el.className = 'train-tag-marker';
+          el.style.background = tr.lineColor;
+          el.innerHTML = formatTrainTag(tr);
+          el.addEventListener('click', ev => { ev.stopPropagation(); selectTrain(tr.key, true); });
+          trainMarkers[tr.key] = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -14] }).setLngLat([p.lng, p.lat]).addTo(map);
+        } else {
+          updateTrainMarkerHTML(tr);
+        }
+      }
+    }
+
+    function initMap() {
+      if (typeof maplibregl === 'undefined') return;
+      map = new maplibregl.Map({
+        container: 'map',
+        center: [104.064, 30.652], zoom: 11.6, pitch: 62, bearing: -18, maxPitch: 75, antialias: true,
+        style: {
+          version: 8,
+          light: { anchor: 'viewport', color: '#ffffff', intensity: 0.48, position: [1.5, 210, 35] },
+          sources: {
+            'basemap-sat': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 17 },
+            'basemap-dark': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 16 },
+            'basemap-light': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 16 },
+            'basemap-street': { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 17 },
+            'openfreemap': { type: 'vector', url: 'https://tiles.openfreemap.org/planet' }
+          },
+          layers: [
+            { id: 'bg', type: 'background', paint: { 'background-color': '#060a14' } },
+            { id: 'layer-sat', type: 'raster', source: 'basemap-sat', layout: { visibility: 'visible' }, paint: { 'raster-opacity': 0.92 } },
+            { id: 'layer-dark', type: 'raster', source: 'basemap-dark', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.92 } },
+            { id: 'layer-light', type: 'raster', source: 'basemap-light', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.95 } },
+            { id: 'layer-street', type: 'raster', source: 'basemap-street', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.9 } }
+          ]
+        }
+      });
+
+      map.on('dragstart', () => {
+        if (state.followTrainKey) { state.followTrainKey = null; showToast('已解除镜头追踪'); }
+      });
+
+      map.on('load', async () => {
+        // 1. Load Amap real coordinates FIRST so splines & stations are 100% locked before trains start!
+        await loadAmapFirst();
+
+        // 2. Mount 3D Buildings (OSM real buildings + Chengdu CBD skyline)
+        try {
+          map.addLayer({
+            id: 'osm-3d-buildings', source: 'openfreemap', 'source-layer': 'building', type: 'fill-extrusion', minzoom: 12.2,
+            filter: ['!=', ['get', 'hide_3d'], true],
+            paint: {
+              'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 18], 0, '#334155', 45, '#475569', 110, '#64748b', 200, '#38bdf8'],
+              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 18],
+              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+              'fill-extrusion-opacity': 0.68
+            }
+          });
+        } catch (_) {}
+
+        map.addSource('cbd-3d', { type: 'geojson', data: buildCBDGeoJSON() });
+        map.addLayer({
+          id: 'cbd-3d-buildings', type: 'fill-extrusion', source: 'cbd-3d', minzoom: 10.2, maxzoom: 13.8,
+          paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.58 }
+        });
+
+        // 3. Mount Dual Parallel Rails for ALL 19 lines
+        map.addSource('metro-tracks', { type: 'geojson', data: buildTracksGeoJSON() });
+        map.addLayer({ id: 'metro-tracks-glow', type: 'line', source: 'metro-tracks', filter: ['==', ['get', 'kind'], 'bed'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'glow'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 15, 20], 'line-blur': 6, 'line-opacity': 0.35 } });
+        map.addLayer({ id: 'metro-tracks-bed', type: 'line', source: 'metro-tracks', filter: ['==', ['get', 'kind'], 'bed'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#090e1a', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 15, 14], 'line-opacity': 0.72 } });
+        map.addLayer({ id: 'metro-tracks-core', type: 'line', source: 'metro-tracks', filter: ['==', ['get', 'kind'], 'rail'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.8, 15, 3.8], 'line-opacity': 0.96 } });
+
+        // 4. Mount Clickable Stations
+        map.addSource('metro-stations', { type: 'geojson', data: buildStationsGeoJSON() });
+        map.addLayer({
+          id: 'metro-stations-circle', type: 'circle', source: 'metro-stations',
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['case', ['==', ['get', 'isXfer'], 1], 5.5, 3.6], 15, ['case', ['==', ['get', 'isXfer'], 1], 9.5, 7]],
+            'circle-color': '#ffffff',
+            'circle-stroke-width': ['case', ['==', ['get', 'isXfer'], 1], 3.2, 2.3],
+            'circle-stroke-color': ['get', 'color']
+          }
+        });
+        map.on('click', 'metro-stations-circle', e => {
+          const f = e.features?.[0];
+          if (f) selectStation(f.properties.lineNo, f.properties.name, f.geometry.coordinates);
+        });
+        map.on('mouseenter', 'metro-stations-circle', () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'metro-stations-circle', () => { map.getCanvas().style.cursor = ''; });
+
+        // 5. Mount Three.js 3D Trains
+        threeLayer = createThreeLayer();
+        map.addLayer(threeLayer);
+
+        rebuildStationMarkers();
+        // 6. Start 1s live polling & background station-distance hydration!
+        startPolling();
+        runPool(LINES_CFG.map(l => l.lineNo), 4, ln => fetchLineDistances(ln));
+      });
+    }
+
+    // =========================================================================
+    // 6. UI: LINE CHIPS, TRAIN LIST, TRAIN INSPECTOR & STATION PIS + LOADS
+    // =========================================================================
+    function renderLineChips() {
+      const grid = document.getElementById('lineChipsGrid');
+      document.getElementById('btnSelectAllLines').className = state.activeLineFilter === 'all'
+        ? 'text-[11px] px-2 py-0.5 rounded-md bg-sky-600 text-white font-medium transition'
+        : 'text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition';
+
+      grid.innerHTML = LINES_CFG.map(cfg => {
+        const rt = linesRT[cfg.lineNo], active = state.activeLineFilter === cfg.lineNo;
+        const dotCol = rt.status === 'ok' ? '#34d399' : (rt.status === 'error' ? '#f59e0b' : '#64748b');
+        return `
+          <button type="button" data-line-chip="${cfg.lineNo}" class="px-1.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center justify-between gap-1 transition ${active ? 'border-white text-white shadow-md' : 'border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-600'}" style="${active ? `background:${cfg.color};` : ''}">
+            <span class="inline-flex items-center gap-1 truncate"><span class="w-2 h-2 rounded-full shrink-0" style="background:${active ? '#fff' : cfg.color};"></span><span class="truncate">${cfg.short}</span></span>
+            <span class="font-mono-num text-[10px] shrink-0" style="color:${active ? '#fff' : dotCol};">${rt.trainCount}</span>
+          </button>`;
+      }).join('');
+    }
+
+    function renderTrainList() {
+      document.getElementById('kpiTotalTrains').textContent = String(state.trains.size);
+      const q = state.searchQuery.trim().toLowerCase();
+      const arr = Array.from(state.trains.values()).filter(tr => {
+        if (state.activeLineFilter !== 'all' && tr.lineNo !== state.activeLineFilter) return false;
+        if (state.dirFilter !== 'all' && tr.direction !== state.dirFilter) return false;
+        if (!q) return true;
+        return tr.trainNo.toLowerCase().includes(q) || tr.lineName.includes(q) || tr.trainStationName.toLowerCase().includes(q) || (tr.trainNextStationName || '').toLowerCase().includes(q);
+      });
+      arr.sort((a, b) => a.lineNo.localeCompare(b.lineNo) || a.trainNo.localeCompare(b.trainNo));
+
+      const box = document.getElementById('trainListContainer');
+      if (arr.length === 0) {
+        box.innerHTML = '<div class="p-4 rounded-xl bg-slate-900/70 border border-slate-800 text-center text-[11px] text-slate-400 mt-2">等待实时接口返回列车...</div>';
+        return;
+      }
+
+      box.innerHTML = arr.map(tr => {
+        const isSel = state.selectedTrainKey === tr.key, isFollow = state.followTrainKey === tr.key;
+        const isTheme = tr.trainType === 1 || (tr.themeName && tr.themeName !== '普通列车');
+        const isExp = tr.expressType > 0;
+        const speedKmh = Math.round(tr.speedMps * 3.6);
+        const pct = tr.trainNextStationName ? Math.round((tr.sequence / Math.max(1, tr.axleCount)) * 100) : 100;
+        const dest = tr.endStationName ? `往 ${tr.endStationName}` : `方向 ${tr.direction}`;
+
+        return `
+          <div data-train-card="${tr.key}" class="p-2.5 rounded-xl border cursor-pointer transition ${isSel ? 'bg-slate-800/90 border-sky-400' : (isTheme ? 'bg-amber-950/25 border-amber-500/40' : 'bg-slate-900/70 border-slate-800 hover:border-slate-600')}">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold text-white" style="background:${tr.lineColor};">${tr.lineName}</span>
+                <span class="font-mono-num text-xs font-bold text-white">${tr.trainNo}</span>
+                ${isExp ? '<span class="px-1 py-0.5 rounded bg-orange-500/25 text-orange-300 text-[9px] font-bold">直达</span>' : ''}
+                ${isTheme ? `<span class="px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">★${tr.themeName}</span>` : ''}
+              </div>
+              <span class="font-mono-num text-[10px] font-semibold shrink-0 ${speedKmh > 0 ? 'text-emerald-300' : 'text-amber-300'}">${speedKmh > 0 ? speedKmh + ' km/h' : tr.phase}</span>
+            </div>
+            <div class="mt-1.5 flex items-center justify-between text-[11px] text-slate-200">
+              <span class="truncate">${tr.trainStationName} ${tr.trainNextStationName ? '→ ' + tr.trainNextStationName : '(终点)'}</span>
+              <span class="font-mono-num text-[10px] text-slate-400 shrink-0 ml-2">${tr.sequence}/${tr.axleCount}</span>
+            </div>
+            <div class="mt-1.5 w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full rounded-full" style="width:${Math.max(8, pct)}%; background:${isTheme ? '#facc15' : tr.lineGlow};"></div>
+            </div>
+            <div class="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span class="truncate">${dest} · ${tr.phase}</span>
+              <button type="button" data-follow-btn="${tr.key}" class="px-2 py-0.5 rounded-md font-medium shrink-0 ${isFollow ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40' : 'bg-slate-800 hover:bg-sky-600/30 text-slate-300'}">${isFollow ? '追踪中' : '3D追踪'}</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function selectTrain(key, flyTo = true) {
+      const tr = state.trains.get(key);
+      if (!tr) return;
+      state.selectedTrainKey = key;
+      state.selectedStation = null;
+      if (flyTo && map) {
+        const rt = linesRT[tr.lineNo];
+        const samples = (tr.onBranch && rt.branch) ? rt.branch.samples : rt.samples;
+        const p = sampleSpline(samples, tr.u, 0);
+        if (p) map.flyTo({ center: [p.lng, p.lat], zoom: state.followTrainKey === key ? 16.5 : Math.max(map.getZoom(), 15.6), pitch: 68, duration: 900 });
+      }
+      renderTrainList();
+      renderTrainInspector(tr);
+      fetchTrainDetail(tr, true);
+    }
+
+    function renderTrainInspector(tr) {
+      document.getElementById('inspectorCard').classList.remove('hidden');
+      const dot = document.getElementById('inspectorLineDot');
+      dot.style.background = tr.lineColor; dot.textContent = linesRT[tr.lineNo]?.short || tr.lineNo;
+      const isTheme = tr.trainType === 1 || (tr.themeName && tr.themeName !== '普通列车');
+      document.getElementById('inspectorTitle').textContent = `${tr.lineName} · ${tr.trainNo}${tr.expressType > 0 ? ' [直达]' : ''}`;
+      document.getElementById('inspectorSubtitle').textContent = `${tr.startStationName && tr.endStationName ? `${tr.startStationName} → ${tr.endStationName}` : `方向 ${tr.direction}`} · ${isTheme ? '★ ' + tr.themeName : tr.themeName}`;
+      const isFollow = state.followTrainKey === tr.key;
+
+      document.getElementById('inspectorBody').innerHTML = `
+        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+          <div class="flex justify-between"><span class="text-slate-400">当前站</span><span class="font-semibold text-white">${tr.trainStationName} (${tr.trainStationNo})</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">下一站</span><span class="font-semibold text-sky-300">${tr.trainNextStationName ? `${tr.trainNextStationName} (${tr.trainNextStationNo})` : '终点站'}</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">运动状态</span><span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/20 text-emerald-300">${tr.phase}</span></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <div class="p-2 rounded-lg bg-slate-900/70 border border-slate-800"><div class="text-slate-400">推算速度</div><div class="font-mono-num text-sm text-sky-300 font-bold mt-0.5">${(tr.speedMps*3.6).toFixed(1)} km/h</div></div>
+          <div class="p-2 rounded-lg bg-slate-900/70 border border-slate-800"><div class="text-slate-400">计轴区段</div><div class="font-mono-num text-sm text-fuchsia-300 font-bold mt-0.5">${tr.sequence} / ${tr.axleCount}</div></div>
+        </div>
+        <button id="btnInspectorFollow" type="button" class="w-full py-2 rounded-xl font-semibold ${isFollow ? 'bg-amber-500/25 border border-amber-400/50 text-amber-200' : 'bg-sky-600 hover:bg-sky-500 text-white'}">${isFollow ? '解除 3D 镜头追踪' : '开启近景 3D 追踪'}</button>
+      `;
+      document.getElementById('btnInspectorFollow').addEventListener('click', () => {
+        state.followTrainKey = (state.followTrainKey === tr.key) ? null : tr.key;
+        if (state.followTrainKey) selectTrain(tr.key, true);
+        renderTrainInspector(tr);
+        renderTrainList();
+      });
+    }
+
+    function selectStation(lineNo, name, lngLat) {
+      state.selectedStation = { lineNo, name, lngLat };
+      state.selectedTrainKey = null;
+      state.followTrainKey = null;
+      if (map && lngLat) map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 14.2), pitch: 62, duration: 800 });
+      rebuildStationMarkers();
+      renderStationInspector();
+      const k = normName(name);
+      (stationToLines[k] || [lineNo]).forEach(ln => {
+        const st = linesRT[ln]?.byNorm[k];
+        if (st?.afcCode) fetchOfficialPIS(ln, st.afcCode);
+      });
+    }
+
+    function renderStationInspector() {
+      const sel = state.selectedStation;
+      if (!sel) return;
+      document.getElementById('inspectorCard').classList.remove('hidden');
+      const k = normName(sel.name);
+      const lines = stationToLines[k] || [sel.lineNo];
+      const dot = document.getElementById('inspectorLineDot');
+      dot.style.background = linesRT[sel.lineNo]?.color || '#0ea5e9';
+      dot.textContent = lines.length > 1 ? `${lines.length}线换乘` : (linesRT[sel.lineNo]?.short || sel.lineNo);
+      document.getElementById('inspectorTitle').textContent = `${sel.name} 站`;
+      document.getElementById('inspectorSubtitle').textContent = `实时 PIS 到站预报 & 断面客流`;
+
+      const xferHtml = lines.map(ln => `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold text-white" style="background:${linesRT[ln]?.color || '#64748b'};">${linesRT[ln]?.name || ln}</span>`).join('');
+
+      const blocks = lines.map(ln => {
+        const rt = linesRT[ln];
+        if (!rt) return '';
+        const st = rt.byNorm[k] || (rt.branch?.stations.find(s => s.norm === k));
+        const afcCode = st?.afcCode || null;
+        const stU = st?.u ?? 0.5;
+        const d01 = rt.dir01Sign ?? 1;
+        let firstN = rt.stations[0]?.name || '起点', lastN = rt.stations[rt.stations.length - 1]?.name || '终点';
+        if (ln === '01' && (k === '广都' || k === '五根松')) { firstN = '韦家碾'; lastN = '五根松'; }
+        const dir01Dest = d01 > 0 ? lastN : firstN;
+        const dir02Dest = d01 > 0 ? firstN : lastN;
+
+        const renderDir = (dir, destName) => {
+          const official = afcCode ? state.pisCache[`${ln}:${dir}:${afcCode}`] : null;
+          const item = Array.isArray(official) ? official[0] : (official?.list?.[0] || official);
+          if (item && (item.trainNo || item.duration !== undefined)) {
+            const dur = item.duration ?? item.time ?? item.remainTime;
+            const eta = Number(dur) <= 0 ? '<span class="text-emerald-300 font-bold">即将进站</span>' : `<span class="text-sky-300 font-bold">${dur} 分钟</span>`;
+            return `<div class="p-2 rounded-lg bg-slate-950/75 border border-sky-500/30 flex justify-between gap-2"><div class="min-w-0"><div class="text-[11px] text-slate-200 truncate">往 ${item.endStationName || destName}</div><div class="text-[10px] text-slate-400 truncate">车次 ${item.trainNo || '--'} (官方PIS)</div></div><div class="font-mono-num text-[11px] shrink-0">${eta}</div></div>`;
+          }
+          // Fallback live kinematic ETA from real trains
+          const cands = [];
+          for (const tr of state.trains.values()) {
+            if (tr.lineNo !== ln || tr.direction !== dir) continue;
+            let du = (stU - tr.u) * tr.sign;
+            if (rt.isLoop) { if (du > 0.5) du -= 1; else if (du < -0.5) du += 1; }
+            if (du >= -0.004) cands.push({ tr, remM: Math.max(0, du * rt.totalM) });
+          }
+          cands.sort((a, b) => a.remM - b.remM);
+          const best = cands[0];
+          const etaTxt = !best ? '<span class="text-slate-500">--</span>'
+            : (best.remM < 220 ? '<span class="text-emerald-300 font-bold">即将进站</span>' : `<span class="text-sky-300 font-bold">约 ${Math.max(1, Math.round(best.remM / (Math.max(9, best.tr.estSpeedMps * 0.72) * 60)))} 分</span>`);
+          return `<div class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex justify-between gap-2"><div class="min-w-0"><div class="text-[11px] text-slate-300 truncate">${dir} 方向 · 往 ${destName}</div><div class="text-[10px] text-slate-500 truncate">${best ? `车次 ${best.tr.trainNo} · ${best.tr.trainStationName} · ${(best.remM/1000).toFixed(2)}km` : '暂无上游在途列车'}</div></div><div class="font-mono-num text-[11px] shrink-0">${etaTxt}</div></div>`;
+        };
+
+        // Scan ALL sectionLoads touching afcCode!
+        const secRows = [];
+        if (afcCode) {
+          Object.entries(state.sectionLoads).forEach(([sk, val]) => {
+            const [a, b] = sk.split('-');
+            if (a !== afcCode && b !== afcCode) return;
+            const fn = rt.codeToNorm[a] || a, tn = rt.codeToNorm[b] || b;
+            const col = val >= 4.5 ? '#ef4444' : (val >= 2.5 ? '#f59e0b' : (val >= 1.0 ? '#38bdf8' : '#34d399'));
+            secRows.push(`<div class="space-y-0.5"><div class="flex justify-between text-[10px]"><span class="text-slate-300">${fn} → ${tn}</span><span class="font-mono-num font-bold" style="color:${col};">${val.toFixed(2)} k人/h</span></div><div class="w-full h-1 rounded-full bg-slate-800 overflow-hidden"><div class="h-full" style="width:${Math.min(100, Math.max(6, Math.round(val/6*100)))}%;background:${col};"></div></div></div>`);
+          });
+        }
+
+        return `
+          <div class="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1.5">
+            <div class="flex justify-between items-center">
+              <span class="inline-flex items-center gap-1.5 font-bold text-white text-xs"><span class="w-2.5 h-2.5 rounded-full" style="background:${rt.color};"></span>${rt.name}</span>
+              <span class="font-mono-num text-[10px] text-slate-400">${afcCode ? `站号 ${afcCode}` : '站号同步中'}</span>
+            </div>
+            ${renderDir('01', dir01Dest)}
+            ${renderDir('02', dir02Dest)}
+            ${secRows.length ? `<div class="pt-1.5 border-t border-slate-800 space-y-1"><div class="text-[10px] text-slate-400 font-semibold">相邻区间断面客流 (k人/h)</div>${secRows.join('')}</div>` : ''}
+          </div>`;
+      }).join('');
+
+      document.getElementById('inspectorBody').innerHTML = `
+        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
+          <span class="text-slate-400 shrink-0">${lines.length > 1 ? '换乘线路' : '所属线路'}</span>
+          <div class="flex flex-wrap justify-end gap-1">${xferHtml}</div>
+        </div>
+        <div class="space-y-2">${blocks}</div>
+      `;
+    }
+
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      document.getElementById('toastMsg').textContent = msg;
+      box.classList.remove('opacity-0');
+      clearTimeout(box._t);
+      box._t = setTimeout(() => box.classList.add('opacity-0'), 2400);
+    }
+
+    function updateClock() {
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      document.getElementById('liveClock').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+      document.getElementById('liveDate').textContent = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    function updateBasemapVisuals() {
+      if (!map) return;
+      const baseOp = state.undergroundMode ? 0.22 : 0.92;
+      ['layer-sat','layer-dark','layer-light','layer-street'].forEach(id => { if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', baseOp); });
+      const bOp = !state.showBuildings ? 0 : (state.undergroundMode ? 0.16 : (state.basemapMode === 'sat' ? 0.68 : 0.82));
+      if (map.getLayer('osm-3d-buildings')) map.setPaintProperty('osm-3d-buildings', 'fill-extrusion-opacity', bOp);
+      if (map.getLayer('cbd-3d-buildings')) map.setPaintProperty('cbd-3d-buildings', 'fill-extrusion-opacity', bOp * 0.85);
+    }
+
+    function bindEvents() {
+      const sb = document.getElementById('leftSidebar');
+      document.getElementById('btnOpenSidebar').addEventListener('click', () => sb.classList.remove('-translate-x-[115%]'));
+      document.getElementById('btnCloseSidebar').addEventListener('click', () => sb.classList.add('-translate-x-[115%]'));
+
+      document.getElementById('lineChipsGrid').addEventListener('click', e => {
+        const chip = e.target.closest('[data-line-chip]');
+        if (!chip) return;
+        const ln = chip.dataset.lineChip;
+        state.activeLineFilter = (state.activeLineFilter === ln) ? 'all' : ln;
+        renderLineChips(); renderTrainList(); applyLineFocus();
+        if (state.activeLineFilter !== 'all' && map) {
+          const rt = linesRT[ln], mid = rt.samples[Math.floor(rt.samples.length / 2)];
+          if (mid) map.flyTo({ center: [mid.lng, mid.lat], zoom: 12.6, pitch: 62, duration: 850 });
+        }
+      });
+
+      document.getElementById('btnSelectAllLines').addEventListener('click', () => {
+        state.activeLineFilter = 'all';
+        renderLineChips(); renderTrainList(); applyLineFocus();
+        if (map) map.flyTo({ center: [104.064, 30.652], zoom: 11.6, pitch: 62, bearing: -18, duration: 850 });
+      });
+
+      document.querySelectorAll('.dir-filter-btn').forEach(btn => btn.addEventListener('click', () => {
+        state.dirFilter = btn.dataset.dirFilter;
+        document.querySelectorAll('.dir-filter-btn').forEach(b => {
+          b.className = `dir-filter-btn text-[11px] font-medium py-1 rounded-lg transition ${b.dataset.dirFilter === state.dirFilter ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'}`;
+        });
+        renderTrainList();
+      }));
+
+      document.getElementById('trainSearchInput').addEventListener('input', e => { state.searchQuery = e.target.value; renderTrainList(); });
+      document.getElementById('trainListContainer').addEventListener('click', e => {
+        const fb = e.target.closest('[data-follow-btn]');
+        if (fb) {
+          e.stopPropagation();
+          const k = fb.dataset.followBtn;
+          state.followTrainKey = (state.followTrainKey === k) ? null : k;
+          if (state.followTrainKey) selectTrain(k, true);
+          renderTrainList();
+          return;
+        }
+        const card = e.target.closest('[data-train-card]');
+        if (card) selectTrain(card.dataset.trainCard, true);
+      });
+
+      document.getElementById('btnForceSync').addEventListener('click', () => { pollAllOnce(); fetchSectionLoads(); });
+      document.getElementById('btnCloseInspector').addEventListener('click', () => {
+        document.getElementById('inspectorCard').classList.add('hidden');
+        state.selectedTrainKey = null; state.selectedStation = null;
+        rebuildStationMarkers(); renderTrainList();
+      });
+
+      document.getElementById('btnTogglePoll').addEventListener('click', () => state.isPolling ? stopPolling() : startPolling());
+      document.querySelectorAll('.interval-btn').forEach(btn => btn.addEventListener('click', () => {
+        state.pollIntervalMs = Number(btn.dataset.interval);
+        document.querySelectorAll('.interval-btn').forEach(b => {
+          b.className = `interval-btn px-2 py-1 rounded-lg text-[11px] font-mono-num font-semibold transition ${Number(b.dataset.interval) === state.pollIntervalMs ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`;
+        });
+        if (state.isPolling) startPolling();
+      }));
+
+      document.getElementById('btnViewOverview').addEventListener('click', () => {
+        state.followTrainKey = null; state.is2D = false; document.getElementById('view2DText').textContent = '2D正射';
+        if (map) map.flyTo({ center: [104.064, 30.652], zoom: 11.6, pitch: 62, bearing: -18, duration: 900 });
+      });
+      document.getElementById('btnViewCore').addEventListener('click', () => {
+        state.followTrainKey = null; state.is2D = false; document.getElementById('view2DText').textContent = '2D正射';
+        if (map) map.flyTo({ center: [104.068, 30.656], zoom: 14.5, pitch: 68, bearing: -28, duration: 900 });
+      });
+      document.getElementById('btnToggle2D').addEventListener('click', () => {
+        state.is2D = !state.is2D; document.getElementById('view2DText').textContent = state.is2D ? '切回3D' : '2D正射';
+        if (map) map.easeTo({ pitch: state.is2D ? 0 : 62, bearing: state.is2D ? 0 : -18, duration: 650 });
+      });
+      document.getElementById('btnToggleBuildings').addEventListener('click', e => {
+        state.showBuildings = !state.showBuildings;
+        e.currentTarget.className = state.showBuildings ? 'px-2 py-1.5 rounded-xl bg-sky-600/30 border border-sky-400/40 text-sky-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition' : 'px-2 py-1.5 rounded-xl bg-slate-800/80 text-slate-300 text-[11px] font-medium flex items-center gap-1 shrink-0 transition';
+        updateBasemapVisuals();
+      });
+      document.getElementById('btnUndergroundMode').addEventListener('click', e => {
+        state.undergroundMode = !state.undergroundMode;
+        e.currentTarget.className = state.undergroundMode ? 'px-2 py-1.5 rounded-xl bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition' : 'px-2 py-1.5 rounded-xl bg-slate-800/80 text-slate-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition';
+        updateBasemapVisuals(); applyLineFocus();
+      });
+      document.getElementById('btnCycleBasemap').addEventListener('click', () => {
+        const order = ['sat','dark','light','street'], labels = { sat:'卫星+3D楼宇', dark:'暗夜+3D楼宇', light:'浅色+3D楼宇', street:'街道+3D楼宇' };
+        state.basemapMode = order[(order.indexOf(state.basemapMode) + 1) % order.length];
+        document.getElementById('basemapLabel').textContent = labels[state.basemapMode];
+        if (map) {
+          order.forEach(m => { if (map.getLayer(`layer-${m}`)) map.setLayoutProperty(`layer-${m}`, 'visibility', m === state.basemapMode ? 'visible' : 'none'); });
+          updateBasemapVisuals();
+        }
+      });
+      document.getElementById('btnToggleLabels').addEventListener('click', e => {
+        state.showLabels = !state.showLabels;
+        e.currentTarget.className = state.showLabels ? 'px-2 py-1.5 rounded-xl bg-sky-600/30 border border-sky-400/40 text-sky-200 text-[11px] font-medium flex items-center gap-1 shrink-0 transition' : 'px-2 py-1.5 rounded-xl bg-slate-800/80 text-slate-300 text-[11px] font-medium flex items-center gap-1 shrink-0 transition';
+        rebuildStationMarkers();
+      });
+
+      const modal = document.getElementById('apiModal');
+      document.getElementById('btnOpenApiModal').addEventListener('click', () => modal.classList.remove('hidden'));
+      document.getElementById('btnCloseApiModal').addEventListener('click', () => modal.classList.add('hidden'));
+      modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
+      document.getElementById('btnSaveApiBase').addEventListener('click', () => {
+        state.apiBase = document.getElementById('inputApiBase').value.trim().replace(/\/+$/, '');
+        startPolling(); modal.classList.add('hidden');
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      initFallbackLines();
+      renderLineChips();
+      renderTrainList();
+      updateClock();
+      setInterval(updateClock, 1000);
+      setInterval(fetchSectionLoads, 30000);
+      bindEvents();
+      initMap();
+    });
+  </script>
+</body>
+</html>

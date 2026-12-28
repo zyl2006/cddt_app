@@ -1,0 +1,1859 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>成都轨道交通运营服务实时查询平台 — 列车状态与断面客流</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --cd-blue: #004098;
+      --cd-blue-dark: #002d6e;
+      --cd-blue-light: #e8f1fc;
+      --cd-accent: #0066cc;
+      --cd-bg: #f3f6fa;
+      --cd-border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--cd-bg);
+      color: #1e293b;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .cd-header-bg {
+      background: linear-gradient(110deg, #002d6e 0%, #004098 52%, #005bb5 100%);
+    }
+    .cd-card {
+      background: #ffffff;
+      border: 1px solid var(--cd-border);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .line-pill {
+      transition: all 0.15s ease;
+    }
+    .line-pill:hover {
+      transform: translateY(-1px);
+    }
+    .line-pill.active {
+      box-shadow: 0 4px 12px rgba(0, 64, 152, 0.25);
+      transform: translateY(-1px);
+    }
+    .custom-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    @keyframes pulseSoft { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .live-dot { animation: pulseSoft 1.4s ease-in-out infinite; }
+    .tab-btn {
+      position: relative;
+      transition: color 0.15s ease, background-color 0.15s ease;
+    }
+    .tab-btn.active {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .tab-btn.active::after {
+      content: '';
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 0;
+      height: 3px;
+      background: #38bdf8;
+      border-radius: 3px 3px 0 0;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Official-Style Top Utility Bar -->
+  <div class="bg-[#002255] text-blue-100/90 text-xs border-b border-white/10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-8 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 truncate">
+        <span class="font-medium text-white/95">成都轨道交通集团有限公司 · 运营服务信息平台</span>
+        <span class="hidden md:inline text-blue-300/60">|</span>
+        <span class="hidden md:inline text-blue-200/80">服务热线：028-61638000</span>
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <span id="topClock" class="font-mono-num text-blue-100">00:00:00</span>
+        <button id="btnToggleDataMode" type="button" class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white transition text-[11px] font-medium">
+          切换演示/实时
+        </button>
+        <button id="btnOpenSettings" type="button" class="inline-flex items-center gap-1 text-blue-100 hover:text-white transition">
+          <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">接口配置</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Official-Style Main Header & Navigation -->
+  <header class="cd-header-bg text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6">
+      <div class="h-16 flex items-center justify-between gap-4">
+        <!-- Brand Logo -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
+            <svg viewBox="0 0 40 40" class="w-7 h-7" fill="none" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" stroke="#004098" stroke-width="3.2"/>
+              <path d="M11 24 C14 14, 26 14, 29 24" stroke="#004098" stroke-width="3" stroke-linecap="round"/>
+              <path d="M15 27 L25 27" stroke="#fe633d" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="20" cy="14" r="2.6" fill="#004098"/>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h1 class="text-base sm:text-lg font-bold tracking-tight truncate">成都地铁实时运行查询</h1>
+              <span id="connBadge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/25 border border-sky-300/40 text-sky-100 shrink-0">
+                <span id="connDot" class="w-1.5 h-1.5 rounded-full bg-sky-300 live-dot"></span>
+                <span id="connText">正在连接...</span>
+              </span>
+            </div>
+            <p class="text-[11px] text-blue-200/85 hidden sm:block truncate">CHENGDU RAIL TRANSIT · 列车车号 / 主题专列 / 大小交路 / 精确运行时分 / 区间断面客流</p>
+          </div>
+        </div>
+
+        <!-- Nav Tabs -->
+        <nav class="flex items-center gap-1 h-16 shrink-0" aria-label="主导航">
+          <button data-tab="trains" type="button" class="tab-btn active h-full px-3 sm:px-4 text-xs sm:text-sm font-semibold text-blue-100 hover:text-white flex items-center gap-1.5">
+            <i data-lucide="train-front" class="w-4 h-4"></i>
+            <span>列车运行</span>
+          </button>
+          <button data-tab="sections" type="button" class="tab-btn h-full px-3 sm:px-4 text-xs sm:text-sm font-semibold text-blue-100 hover:text-white flex items-center gap-1.5">
+            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+            <span>断面客流</span>
+          </button>
+          <button data-tab="pis" type="button" class="tab-btn h-full px-3 sm:px-4 text-xs sm:text-sm font-semibold text-blue-100 hover:text-white flex items-center gap-1.5">
+            <i data-lucide="monitor" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">站点PIS</span>
+            <span class="sm:hidden">PIS</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- Demo / Notice Banner (shown only when in Demo mode) -->
+  <div id="demoBanner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 text-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <i data-lucide="info" class="w-4 h-4 text-amber-600 shrink-0"></i>
+        <span>当前处于<strong>演示数据模式</strong>（未检测到本地代理或直连超时）。本地通过 <code class="px-1 py-0.5 bg-amber-100 rounded font-mono-num">server.py</code> 打开即可自动直连成都地铁实时接口。</span>
+      </div>
+      <button id="btnRetryLive" type="button" class="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-medium transition">
+        立即重连实时接口
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex-1 space-y-5">
+
+    <!-- Official Line Selector Bar -->
+    <section class="cd-card rounded-xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="w-1 h-4 rounded-full bg-[#004098]"></span>
+          <h2 class="text-sm font-bold text-slate-800">选择线路（全线网 19 条运营线路）</h2>
+          <span id="selectedLineMeta" class="text-xs text-slate-500 ml-1"></span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-slate-500">自动刷新：</span>
+          <select id="pollIntervalSelect" class="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white text-slate-700 focus:outline-none focus:border-[#004098]">
+            <option value="5000">每 5 秒</option>
+            <option value="10000" selected>每 10 秒</option>
+            <option value="3000">每 3 秒</option>
+            <option value="0">手动刷新</option>
+          </select>
+          <button id="btnManualRefresh" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#004098] hover:bg-[#002d6e] text-white font-medium transition">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>刷新</span>
+          </button>
+        </div>
+      </div>
+      <div id="lineSelectorGrid" class="flex flex-wrap gap-2"></div>
+    </section>
+
+    <!-- ==================== TAB 1: LIVE TRAINS ==================== -->
+    <section id="tab-trains" class="space-y-5">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="cd-card rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-xs text-slate-500">当前线路在线列车</div>
+            <div class="mt-1 flex items-baseline gap-1.5">
+              <span id="kpiLineTrains" class="font-mono-num text-2xl font-bold text-[#004098]">0</span>
+              <span class="text-xs text-slate-500">列</span>
+            </div>
+          </div>
+          <div class="w-10 h-10 rounded-lg bg-blue-50 text-[#004098] flex items-center justify-center">
+            <i data-lucide="train-front" class="w-5 h-5"></i>
+          </div>
+        </div>
+        <div class="cd-card rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-xs text-slate-500">在线主题列车</div>
+            <div class="mt-1 flex items-baseline gap-1.5">
+              <span id="kpiThemeTrains" class="font-mono-num text-2xl font-bold text-amber-600">0</span>
+              <span class="text-xs text-slate-500">列</span>
+            </div>
+          </div>
+          <div class="w-10 h-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+            <i data-lucide="sparkles" class="w-5 h-5"></i>
+          </div>
+        </div>
+        <div class="cd-card rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-xs text-slate-500">直达 / 快车</div>
+            <div class="mt-1 flex items-baseline gap-1.5">
+              <span id="kpiExpressTrains" class="font-mono-num text-2xl font-bold text-emerald-600">0</span>
+              <span class="text-xs text-slate-500">列</span>
+            </div>
+          </div>
+          <div class="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <i data-lucide="zap" class="w-5 h-5"></i>
+          </div>
+        </div>
+        <div class="cd-card rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-xs text-slate-500">最近数据同步</div>
+            <div id="kpiSyncTime" class="mt-1 font-mono-num text-lg font-bold text-slate-800">--:--:--</div>
+          </div>
+          <div class="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+            <i data-lucide="clock" class="w-5 h-5"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- Linear Official Schematic Strip -->
+      <div class="cd-card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span id="schematicLineDot" class="w-3 h-3 rounded-full"></span>
+            <h3 id="schematicTitle" class="text-sm font-bold text-slate-800">线路实时列车分布图</h3>
+            <span class="text-xs text-slate-500">（上方为向右运行 ▶，下方为向左运行 ◀，点击列车标签可查看详情）</span>
+          </div>
+          <div id="schematicLegend" class="flex items-center gap-3 text-[11px] text-slate-500">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-[#004098]"></span>普通车</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-amber-500"></span>主题列车</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-emerald-600"></span>直达/快车</span>
+          </div>
+        </div>
+        <div id="lineSchematicWrap" class="overflow-x-auto custom-scroll pb-2">
+          <!-- Dynamically rendered horizontal schematic -->
+        </div>
+      </div>
+
+      <!-- Train Filter + Data Table -->
+      <div class="cd-card rounded-xl overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+              <input id="trainSearchInput" type="text" placeholder="搜索车号 / 车站 / 主题名..."
+                     class="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-52 focus:outline-none focus:border-[#004098]" />
+            </div>
+            <select id="trainDirFilter" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-700 focus:outline-none focus:border-[#004098]">
+              <option value="all">全部方向 (01 / 02)</option>
+              <option value="01">仅看 01 方向</option>
+              <option value="02">仅看 02 方向</option>
+            </select>
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-200/60">
+              <input id="chkThemeOnly" type="checkbox" class="rounded text-[#004098]" />
+              <span>仅看主题列车</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-200/60">
+              <input id="chkExpressOnly" type="checkbox" class="rounded text-[#004098]" />
+              <span>仅看直达/快车</span>
+            </label>
+          </div>
+          <div class="text-xs text-slate-500">
+            显示 <span id="filteredTrainCount" class="font-mono-num font-bold text-slate-800">0</span> 列 · 精确运行时分每秒自动倒计时
+          </div>
+        </div>
+
+        <div class="overflow-x-auto custom-scroll">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="bg-slate-100/90 text-slate-600 text-xs border-b border-slate-200">
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">车号 (TrainNo)</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">方向</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">交路（始发 → 终到）</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">主题列车 / 类型</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">当前站 → 下一站</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">运行状态</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap text-right">距下一站（精确运行时分）</th>
+              </tr>
+            </thead>
+            <tbody id="trainTableBody" class="divide-y divide-slate-100 bg-white">
+              <tr><td colspan="7" class="py-10 text-center text-slate-400">正在加载实时列车数据...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SECTION PASSENGER LOADS ==================== -->
+    <section id="tab-sections" class="hidden space-y-5">
+      <!-- Query Control Bar -->
+      <div class="cd-card rounded-xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-1 h-4 rounded-full bg-[#004098]"></span>
+            <h2 class="text-sm font-bold text-slate-800">站点区间断面客流查询（单位：千人/小时）</h2>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <button id="btnRangeFullLine" type="button" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#004098] font-medium transition">查看全线断面</button>
+            <button id="btnRangeAdjacent" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">仅看相邻单区间</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">线路</label>
+            <select id="secLineSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">起始车站</label>
+            <select id="secStartSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">终止车站</label>
+            <select id="secEndSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">方向视图</label>
+            <select id="secDirMode" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]">
+              <option value="both">双向对比（正向 & 反向）</option>
+              <option value="fwd">仅看正向（起点 → 终点）</option>
+              <option value="rev">仅看反向（终点 → 起点）</option>
+            </select>
+          </div>
+        </div>
+        <div id="secAfcHint" class="text-[11px] text-slate-500 flex flex-wrap items-center gap-2"></div>
+      </div>
+
+      <!-- Section KPIs -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="cd-card rounded-xl p-4">
+          <div class="text-xs text-slate-500">所选区间最高断面客流</div>
+          <div class="mt-1 flex items-baseline gap-1.5">
+            <span id="kpiSecPeak" class="font-mono-num text-2xl font-bold text-rose-600">--</span>
+            <span class="text-xs text-slate-500">k人/h</span>
+          </div>
+          <div id="kpiSecPeakName" class="text-[11px] text-slate-500 mt-0.5 truncate">--</div>
+        </div>
+        <div class="cd-card rounded-xl p-4">
+          <div class="text-xs text-slate-500">所选区间平均断面客流</div>
+          <div class="mt-1 flex items-baseline gap-1.5">
+            <span id="kpiSecAvg" class="font-mono-num text-2xl font-bold text-[#004098]">--</span>
+            <span class="text-xs text-slate-500">k人/h</span>
+          </div>
+          <div id="kpiSecAvgPph" class="text-[11px] text-slate-500 mt-0.5">约 -- 人/小时</div>
+        </div>
+        <div class="cd-card rounded-xl p-4">
+          <div class="text-xs text-slate-500">有效匹配区间数</div>
+          <div class="mt-1 flex items-baseline gap-1.5">
+            <span id="kpiSecMatched" class="font-mono-num text-2xl font-bold text-emerald-600">0</span>
+            <span id="kpiSecTotal" class="text-xs text-slate-500">/ 0 区间</span>
+          </div>
+          <div class="text-[11px] text-slate-500 mt-0.5">含 2 号线东段特殊站号映射</div>
+        </div>
+        <div class="cd-card rounded-xl p-4">
+          <div class="text-xs text-slate-500">当前区间最高拥挤评级</div>
+          <div id="kpiSecLevel" class="mt-1.5 text-sm font-bold text-slate-800">--</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">&lt;1.5k 舒适 · 1.5–3k 较挤 · &gt;3k 拥挤</div>
+        </div>
+      </div>
+
+      <!-- Chart.js Section Load Chart -->
+      <div class="cd-card rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-bold text-slate-800">双向区间断面客流对比柱状图（千人/小时）</h3>
+          <span class="text-xs text-slate-500">数据源：/op/station-sections?activityId=1</span>
+        </div>
+        <div class="relative h-72 w-full">
+          <canvas id="sectionLoadChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Section Load Table -->
+      <div class="cd-card rounded-xl overflow-hidden">
+        <div class="overflow-x-auto custom-scroll">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="bg-slate-100/90 text-slate-600 text-xs border-b border-slate-200">
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">序号</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">车站区间</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">AFC 站号区间</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap text-right">正向客流 (k人/h)</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap text-right">反向客流 (k人/h)</th>
+                <th class="py-3 px-4 font-semibold whitespace-nowrap">拥挤度评级</th>
+              </tr>
+            </thead>
+            <tbody id="sectionTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: OFFICIAL STATION PIS ==================== -->
+    <section id="tab-pis" class="hidden space-y-5">
+      <div class="cd-card rounded-xl p-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">选择线路</label>
+            <select id="pisLineSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">选择车站</label>
+            <select id="pisStationSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#004098]"></select>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btnQueryPis" type="button" class="flex-1 py-2 px-4 rounded-lg bg-[#004098] hover:bg-[#002d6e] text-white text-sm font-semibold transition flex items-center justify-center gap-1.5">
+              <i data-lucide="radar" class="w-4 h-4"></i>
+              <span>查询官方 PIS 到站</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="cd-card rounded-xl overflow-hidden">
+          <div class="px-4 py-3 bg-[#004098] text-white flex items-center justify-between">
+            <div>
+              <div class="text-xs text-blue-200">方向 01</div>
+              <div id="pisDir01Title" class="text-sm font-bold">往 -- 方向</div>
+            </div>
+            <span id="pisDir01StationCode" class="font-mono-num text-xs px-2 py-0.5 rounded bg-white/15">----</span>
+          </div>
+          <div id="pisDir01Body" class="p-4 space-y-2.5 min-h-[180px]">
+            <div class="text-xs text-slate-400 text-center py-8">选择车站后自动查询官方 PIS</div>
+          </div>
+        </div>
+
+        <div class="cd-card rounded-xl overflow-hidden">
+          <div class="px-4 py-3 bg-[#005bb5] text-white flex items-center justify-between">
+            <div>
+              <div class="text-xs text-blue-200">方向 02</div>
+              <div id="pisDir02Title" class="text-sm font-bold">往 -- 方向</div>
+            </div>
+            <span id="pisDir02StationCode" class="font-mono-num text-xs px-2 py-0.5 rounded bg-white/15">----</span>
+          </div>
+          <div id="pisDir02Body" class="p-4 space-y-2.5 min-h-[180px]">
+            <div class="text-xs text-slate-400 text-center py-8">选择车站后自动查询官方 PIS</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Adjacent Sections for Selected PIS Station -->
+      <div class="cd-card rounded-xl p-4">
+        <h3 class="text-sm font-bold text-slate-800 mb-3">本站相邻区间实时断面客流</h3>
+        <div id="pisAdjacentLoads" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Train Detail Modal -->
+  <div id="trainDetailModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
+      <div id="modalTrainHeader" class="px-5 py-4 text-white flex items-center justify-between">
+        <div>
+          <div class="text-xs opacity-85" id="modalTrainLine">线路</div>
+          <div class="text-lg font-bold font-mono-num" id="modalTrainNo">00000</div>
+        </div>
+        <button id="btnCloseTrainModal" type="button" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="modalTrainBody" class="p-5 space-y-3 text-sm"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
+      <div class="px-5 py-4 bg-[#004098] text-white flex items-center justify-between">
+        <h3 class="text-sm font-bold">实时接口配置</h3>
+        <button id="btnCloseSettings" type="button" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">接口基础地址 (API Base URL)</label>
+          <input id="inputApiBase" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono-num text-xs focus:outline-none focus:border-[#004098]" />
+          <p class="text-slate-500 mt-1">通过本地 <code class="bg-slate-100 px-1 rounded">server.py</code> 访问时会自动替换为同源空路径 <code class="bg-slate-100 px-1 rounded">""</code>（直接请求 <code class="bg-slate-100 px-1 rounded">/op/...</code>）。</p>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button id="btnResetApiBase" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">恢复默认</button>
+          <button id="btnSaveSettings" type="button" class="px-4 py-1.5 rounded-lg bg-[#004098] hover:bg-[#002d6e] text-white font-semibold">保存并刷新</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Official Footer -->
+  <footer class="bg-white border-t border-slate-200 mt-8 py-4 text-xs text-slate-500">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2">
+      <span>成都轨道交通实时运行与断面客流查询系统 · 覆盖全线网 19 条线路（含 1 号线支线及 2 号线东段特殊站号 0253–0259）</span>
+      <span>数据接口：/op/trains/all-locations · /op/trains/location · /op/station-sections · /op/trains/direction-nearby-station</span>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. OFFICIAL 19-LINE NETWORK DEFINITION + LINE 2 EAST SPECIAL AFC CODES
+    // =========================================================================
+    const DEFAULT_API_BASE = 'https://app.cdmetro.chengdurail.cn';
+
+    const LINES_CFG = [
+      { lineNo: '01', short: '1号线', color: '#0f0f96',
+        stations: ['韦家碾','升仙湖','火车北站','人民北路','文殊院','骡马市','天府广场','锦江宾馆','华西坝','省体育馆','倪家桥','桐梓林','火车南站','高新','金融城','孵化园','锦城广场','世纪城','天府三街','天府五街','华府大道','四河','华阳','海昌路','广福','红石公园','麓湖','武汉路','天府公园','西博城','广州路','兴隆湖','科学城'],
+        branchFrom: '四河', branchStations: ['广都','五根松'] },
+      { lineNo: '02', short: '2号线', color: '#fe633d',
+        stations: ['犀浦','天河路','百草路','金周路','金科北路','迎宾大道','茶店子客运站','羊犀立交','一品天下','蜀汉路东','白果林','中医大·省医院','通惠门','人民公园','天府广场','春熙路','东门大桥','牛王庙','牛市口','东大路','塔子山公园','成都东客站','成渝立交','惠王陵','洪河','成都行政学院','龙泉驿火车站','大面铺','连山坡','界牌','书房','龙平路','龙泉驿'] },
+      { lineNo: '03', short: '3号线', color: '#d60f6b',
+        stations: ['成都医学院','石油大学','钟楼','马超西路','团结新区','锦水河','三河场','金华寺东路','植物园','军区总医院','熊猫大道','动物园','昭觉寺南路','驷马桥','李家沱','前锋路','红星桥','市二医院','春熙路','新南门','磨子桥','省体育馆','衣冠庙','高升桥','红牌楼','太平园','川藏立交','武侯立交','武青南路','双凤桥','龙桥路','航都大街','迎春桥','东升','双流广场','三里坝','双流西站'] },
+      { lineNo: '04', short: '4号线', color: '#1cad64',
+        stations: ['西河','明蜀王陵','成都大学','十陵','来龙','槐树店','万年场','双桥路','玉双路','市二医院','太升南路','骡马市','宽窄巷子','中医大·省医院','草堂北路','西南财大','文化宫','清江西路','成都西站','中坝','蔡桥','非遗博览园','马厂坝','凤凰大街','涌泉','光华公园','南熏大道','凤溪河','杨柳河','万盛'] },
+      { lineNo: '05', short: '5号线', color: '#a03f92',
+        stations: ['华桂路','柏水场','廖家湾','北部商贸城','幸福桥','九道堰','杜家碾','大丰','石犀公园','皇花园','陆家桥','泉水路','洞子口','福宁路','五块石','赛云台','北站西二路','西北桥','花牌坊','抚琴','中医大·省医院','青羊宫','省骨科医院','高升桥','科园','九兴大道','神仙树','石羊立交','市一医院','交子大道','锦城大道','锦城湖','大源','民乐','骑龙','警官学院','二江寺','南湖立交','怡心湖','龙马路','回龙'] },
+      { lineNo: '06', short: '6号线', color: '#be7331',
+        stations: ['望丛祠','和平街','郫筒','蜀新大道','檬梓','尚锦路','红高路','天宇路','犀浦','交大兴业北街','梓潼宫','侯家桥','兴盛','青杠','西华大道','金府','星河','西南交大','沙湾','西北桥','人民北路','梁家巷','前锋路','电子科大建设北路','新鸿路','玉双路','牛王庙','顺江路','三官堂','东光','琉璃场','琉三路','金石路','金融城东','中和','张家寺','陆肖','观东','新通大道','新川路','龙灯山','蒲草塘','万安','麓山大道','沈阳路','青岛路','昌公堰','杭州路','天府商务区','西博城','秦皇寺','松林','芦角','钓鱼嘴','回龙','兰家沟'] },
+      { lineNo: '07', short: '7号线', color: '#65d0de', isLoop: true,
+        stations: ['火车北站','北站西二路','九里堤','西南交大','花照壁','茶店子','一品天下','金沙博物馆','文化宫','东坡路','龙爪堰','武侯大道','太平园','高朋大道','神仙树','火车南站','三瓦窑','琉璃场','四川师大','狮子山','大观','成都东客站','迎晖路','槐树店','双店路','崔家店','理工大学','二仙桥','八里庄','府青路','驷马桥'] },
+      { lineNo: '08', short: '8号线', color: '#a6c215',
+        stations: ['桂龙路','桂林','同乐','龙潭寺','龙潭立交','圣灯公园','十里店','理工大学','东郊记忆','杉板桥','万年路','双桥路','东大路','净居寺','东光','东湖公园','川大望江校区','倪家桥','芳草街','永丰','九兴大道','高朋大道','殷家林','庆安','石羊','三元','顺风','珠江路','川大江安校区','文星','莲花','龙港'] },
+      { lineNo: '09', short: '9号线', color: '#f1ad17',
+        stations: ['黄田坝','成都西站','培风','机投桥','武青南路','簇桥','华兴','太平寺','三元','锦城大道','孵化园','心岛','金融城东'] },
+      { lineNo: '10', short: '10号线', color: '#0054bb',
+        stations: ['武侯祠','高升桥','红牌楼','太平园','簇锦','华兴','金花','双流机场1航站楼','双流机场2航站楼','双流西站','应天寺','黄水','花源','新津站','花桥','五津','儒林路','刘家碾','新平'] },
+      { lineNo: '13', short: '13号线', color: '#b2a225',
+        stations: ['瓦窑滩','万家湾','培风','万寿桥','东坡路','光华村','杜甫草堂','青羊宫','小南街','文翁石室','华西坝','新南门','九眼桥','三官堂','净居寺','四川师大','娇子立交','幸福梅林','三圣花乡','龙华寺','龙安'] },
+      { lineNo: '17', short: '17号线', color: '#87e0aa',
+        stations: ['九江北','白佛桥','机投桥','阳公桥','龙爪堰','清水河大桥','浣花里','省骨科医院','小南街','人民公园','西大街','城隍庙','红星桥','电子科大建设北路','踏水桥','二仙桥','机车厂','人民塘','航天路','威灵','高洪'] },
+      { lineNo: '18', short: '18号线', color: '#1a686e',
+        stations: ['火车南站','孵化园','锦城广场东','世纪城','海昌路','西博城','兴隆','天府站','三岔','福田','天府机场1号2号航站楼','天府机场北'] },
+      { lineNo: '19', short: '19号线', color: '#94a2dc',
+        stations: ['天府机场北','天府机场1号2号航站楼','福田','三岔','天府站','蓝家店','天府商务区','红莲','正兴湾','怡心湖','牧华路','温家山','龙港','双流机场2航站楼东','龙桥路','九江北','明光','温泉大道','凤溪河','市五医院','黄石','金星'] },
+      { lineNo: '27', short: '27号线', color: '#00a4e0',
+        stations: ['蜀鑫路','金沙滨河公园','黄忠','羊犀立交','金牛公园','花照壁北','金府','新桥','沙河源','洞子口','王贾桥','双水碾','韦家碾','赖家店','鲤鱼湾','范家巷','三圣寺','石门坎','旃檀寺','兴城大道','慈义','石佛'] },
+      { lineNo: '30', short: '30号线', color: '#e3718f',
+        stations: ['双流机场2航站楼东','寺圣','星月','光明','谢家渡','珠江路','大同','石羊东','新园大道','市一医院','益州大道','金融城北','府城桥','金石路','棬子树','锦逸','娇子立交','海桐街','航天立交','惠王陵','玉石','龙泉驿火车站南'] },
+      { lineNo: 'S3', short: 'S3资阳线', color: '#858686',
+        stations: ['福田','芦葭','资阳临空','幸福大道','苌弘广场','宝台','资阳北站'] },
+      { lineNo: '101', short: '蓉2主线', color: '#38bdf8',
+        stations: ['成都西站','联工','清淳','两河路','土龙路','新业路','锦城学院','新达路','电子科大','天润路','合信路','合作路','天欣路','安埠','天映路','天源路','蜀新大道','康强四路','安泰二路','安泰五路','德富大道','红旗大道','红展东路','大禹东路','花石','晨光','何公路','望丛祠','梨园路','和兴街','菠萝滩','郫县西站'] },
+      { lineNo: '102', short: '蓉2支线', color: '#06b6d4',
+        stations: ['新业路','百叶路','晨风','天河路','犀安路','龙吟','西南交大犀浦校区','犀方路','国宁','大田','西华大学','双林村','金土','技师学院','仁和'] }
+    ];
+
+    // Special AFC Station Codes explicitly provided by user (Line 2 East + S3 Ziyang)
+    const SPECIAL_AFC_MAP = {
+      '02': {
+        '龙泉驿火车站': '0253',
+        '大面铺': '0254',
+        '连山坡': '0255',
+        '界牌': '0256',
+        '书房': '0257',
+        '龙平路': '0258',
+        '龙泉驿': '0259'
+      },
+      'S3': {
+        '福田': '7321',
+        '芦葭': '7322',
+        '资阳临空': '7323',
+        '幸福大道': '7324',
+        '苌弘广场': '7325',
+        '宝台': '7326',
+        '资阳北站': '7327'
+      }
+    };
+
+    const STATION_NOTES = {
+      '02:龙泉驿火车站': '出闸换乘'
+    };
+
+    const LINE_BY_NO = {};
+    LINES_CFG.forEach(l => { LINE_BY_NO[l.lineNo] = l; });
+
+    function normName(s) {
+      return String(s || '').trim().replace(/站$/, '').replace(/[·・.]/g, '');
+    }
+
+    function isThemeTrain(t) {
+      const name = String((t && t.themeName) || '').trim();
+      if (!name) return false;
+      if (/^(普通列车|普通车|普通|常规列车|常规|无|暂无|null|undefined|-|--)$/i.test(name)) return false;
+      return true;
+    }
+
+    function getTrainVisualDir(sts, t) {
+      const iCur = sts.findIndex(s => normName(s) === normName(t.trainStationName));
+      const iNxt = sts.findIndex(s => normName(s) === normName(t.trainNextStationName));
+      if (iCur >= 0 && iNxt >= 0 && iCur !== iNxt) {
+        return iNxt > iCur ? 1 : -1;
+      }
+      const iEnd = sts.findIndex(s => normName(s) === normName(t.endStationName));
+      if (iCur >= 0 && iEnd >= 0 && iCur !== iEnd) {
+        return iEnd > iCur ? 1 : -1;
+      }
+      return t.direction === '01' ? 1 : -1;
+    }
+
+    let activeFetchSeq = 0;
+    let detailAbortCtrl = null;
+
+    // =========================================================================
+    // 2. APPLICATION STATE & AFC CODE ENGINE
+    // =========================================================================
+    const state = {
+      apiBase: DEFAULT_API_BASE,
+      activeTab: 'trains',
+      selectedLine: '02',
+      demoMode: false,
+      pollMs: 10000,
+      pollTimer: null,
+      countdownTimer: null,
+      lastSyncAt: null,
+      // Per-line trains: lineNo -> Array<TrainObj>
+      trainsByLine: {},
+      // Per-train detail cache: "lineNo:dir:trainId" -> { data, ts }
+      detailCache: {},
+      // Resolved direction terminal names: lineNo -> { '01': '...', '02': '...' }
+      dirLabels: {},
+      // Learned + locked AFC station codes: lineNo -> { stationName -> 'AABB' }
+      afcByLine: {},
+      // Section passenger loads: "AABB-CCDD" -> number (k人/h)
+      sectionLoads: {},
+      // Chart instance
+      sectionChart: null,
+      // Filters
+      searchText: '',
+      dirFilter: 'all',
+      themeOnly: false,
+      expressOnly: false,
+      // Section query selection
+      secLine: '02',
+      secStartIdx: 25,
+      secEndIdx: 32,
+      secDirMode: 'both',
+      // PIS selection
+      pisLine: '02',
+      pisStation: '龙泉驿火车站'
+    };
+
+    try {
+      const savedBase = localStorage.getItem('cdmetro_official_api_base');
+      // If served via local server.py (DEFAULT_API_BASE rewritten to ""), keep "" so stale localStorage never breaks same-origin proxy
+      if (DEFAULT_API_BASE !== '' && savedBase !== null) state.apiBase = savedBase;
+    } catch (e) {}
+
+    // Initialize AFC maps with default heuristic + locked special overrides
+    function initAfcMaps() {
+      LINES_CFG.forEach(line => {
+        const map = {};
+        const prefix = line.lineNo === 'S3' ? '73' : (line.lineNo.length === 2 ? line.lineNo : null);
+        if (prefix) {
+          // Default AFC numbering starts around xx20/xx21; will be refined by live API anchors
+          line.stations.forEach((st, idx) => {
+            map[st] = prefix + String(20 + idx).padStart(2, '0');
+          });
+        }
+        // Apply locked special overrides
+        if (SPECIAL_AFC_MAP[line.lineNo]) {
+          Object.assign(map, SPECIAL_AFC_MAP[line.lineNo]);
+        }
+        state.afcByLine[line.lineNo] = map;
+      });
+    }
+    initAfcMaps();
+
+    function learnAfcFromStation(lineNo, stationName, stationNo) {
+      if (!stationNo || !/^\d{4}$/.test(String(stationNo).trim())) return;
+      const line = LINE_BY_NO[lineNo];
+      if (!line) return;
+      const code = String(stationNo).trim();
+      const locked = SPECIAL_AFC_MAP[lineNo] || {};
+      const allStations = line.stations.concat(line.branchStations || []);
+      const target = allStations.find(s => normName(s) === normName(stationName));
+      if (!target) return;
+      if (locked[target]) return; // never overwrite user-verified locked codes
+      if (!state.afcByLine[lineNo]) state.afcByLine[lineNo] = {};
+      state.afcByLine[lineNo][target] = code;
+
+      // Propagate +/-1 along main station list away from locked region
+      const idx = line.stations.indexOf(target);
+      if (idx >= 0) {
+        const prefix = code.slice(0, 2);
+        const baseNum = parseInt(code.slice(2), 10);
+        // Check if we have another anchor to detect direction (+1 or -1)
+        let step = 1;
+        for (let j = 0; j < line.stations.length; j++) {
+          if (j === idx) continue;
+          const other = state.afcByLine[lineNo][line.stations[j]];
+          if (other && other.startsWith(prefix) && locked[line.stations[j]]) {
+            const otherNum = parseInt(other.slice(2), 10);
+            step = (otherNum - baseNum) * (j - idx) >= 0 ? 1 : -1;
+            break;
+          }
+        }
+        for (let j = 0; j < line.stations.length; j++) {
+          const st = line.stations[j];
+          if (locked[st]) continue;
+          const n = baseNum + (j - idx) * step;
+          if (n >= 1 && n <= 99) {
+            state.afcByLine[lineNo][st] = prefix + String(n).padStart(2, '0');
+          }
+        }
+      }
+    }
+
+    function getAfcCode(lineNo, stationName) {
+      const map = state.afcByLine[lineNo] || {};
+      if (map[stationName]) return map[stationName];
+      const target = Object.keys(map).find(k => normName(k) === normName(stationName));
+      return target ? map[target] : '';
+    }
+
+    function displayStationLabel(lineNo, stationName) {
+      const note = STATION_NOTES[`${lineNo}:${stationName}`];
+      return note ? `${stationName}（${note}）` : stationName;
+    }
+
+    // =========================================================================
+    // 3. DEMO DATA GENERATOR (Clearly Badged Fallback When Live API Unreachable)
+    // =========================================================================
+    function buildDemoTrains(lineNo) {
+      const line = LINE_BY_NO[lineNo];
+      if (!line) return [];
+      const sts = line.stations;
+      const themes = {
+        '01': ['城市英雄号', '天府文化号'],
+        '02': ['法治号', '大运号'],
+        '03': ['盼达号', '空港双流号'],
+        '07': ['金牛号'],
+        '18': ['天府国际机场快线']
+      };
+      const lineThemes = themes[lineNo] || [];
+      const res = [];
+      const countPerDir = Math.min(5, Math.max(2, Math.floor(sts.length / 5)));
+
+      ['01', '02'].forEach(dir => {
+        for (let k = 0; k < countPerDir; k++) {
+          const forward = dir === '01';
+          const idx = forward
+            ? Math.min(sts.length - 2, Math.floor(((k + 0.5) / countPerDir) * (sts.length - 1)))
+            : Math.max(1, sts.length - 1 - Math.floor(((k + 0.5) / countPerDir) * (sts.length - 1)));
+          const nextIdx = forward ? idx + 1 : idx - 1;
+          const isTheme = k === 0 && lineThemes.length > 0;
+          const isExpress = (lineNo === '18' || lineNo === '19') && k === 1;
+          const isBranch = lineNo === '01' && k === countPerDir - 1;
+          const curSt = isBranch && !forward ? '广都' : sts[idx];
+          const nxtSt = isBranch && !forward ? '四河' : sts[nextIdx];
+          const startSt = isBranch ? (forward ? '韦家碾' : '五根松') : (forward ? sts[0] : sts[sts.length - 1]);
+          const endSt = isBranch ? (forward ? '五根松' : '韦家碾') : (forward ? sts[sts.length - 1] : sts[0]);
+          const trainNoNum = `${lineNo.replace(/\D/g, '7').padStart(2, '0')}${dir === '01' ? '1' : '2'}${String(12 + k * 7).padStart(2, '0')}`;
+          res.push({
+            lineNo,
+            direction: dir,
+            trainId: String(100 + k * 11 + (dir === '02' ? 50 : 0)),
+            trainNo: trainNoNum,
+            trainStationNo: getAfcCode(lineNo, curSt),
+            trainStationName: curSt,
+            trainNextStationNo: getAfcCode(lineNo, nxtSt),
+            trainNextStationName: nxtSt,
+            startStationName: startSt,
+            endStationName: endSt,
+            themeName: isTheme ? lineThemes[dir === '01' ? 0 : (lineThemes.length - 1)] : '',
+            trainType: isTheme ? 1 : 0,
+            expressType: isExpress ? 1 : 0,
+            status: k % 3 === 0 ? 1 : 2,
+            durationSec: k % 3 === 0 ? 0 : (35 + k * 28 + (dir === '02' ? 14 : 0)),
+            fetchedAt: Date.now()
+          });
+        }
+      });
+      return res;
+    }
+
+    function buildDemoSectionLoads() {
+      const loads = {};
+      LINES_CFG.forEach((line, lIdx) => {
+        const sts = line.stations;
+        for (let i = 0; i < sts.length - 1; i++) {
+          const cA = getAfcCode(line.lineNo, sts[i]);
+          const cB = getAfcCode(line.lineNo, sts[i + 1]);
+          if (!cA || !cB) continue;
+          const centerDist = Math.abs(i - sts.length / 2) / (sts.length / 2);
+          const base = Math.max(0.35, (3.8 - centerDist * 2.5) * (lIdx < 4 ? 1.15 : 0.72));
+          loads[`${cA}-${cB}`] = Number((base + ((i * 17 + lIdx * 13) % 9) * 0.14).toFixed(2));
+          loads[`${cB}-${cA}`] = Number((base * 0.86 + ((i * 11 + lIdx * 7) % 8) * 0.13).toFixed(2));
+        }
+      });
+      // Include user's exact example section 0254-0253
+      loads['0254-0253'] = 1.82;
+      loads['0253-0254'] = 1.46;
+      return loads;
+    }
+
+    // =========================================================================
+    // 4. LIVE API FETCHER WITH CONCURRENCY POOL
+    // =========================================================================
+    function apiUrl(path) {
+      const base = (state.apiBase || '').replace(/\/+$/, '');
+      return `${base}${path}`;
+    }
+
+    async function fetchJson(path, timeoutMs = 6000, extSignal = null) {
+      const ctrl = new AbortController();
+      const onExtAbort = () => ctrl.abort();
+      if (extSignal) {
+        if (extSignal.aborted) throw new Error('aborted');
+        extSignal.addEventListener('abort', onExtAbort, { once: true });
+      }
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const resp = await fetch(apiUrl(path), { signal: ctrl.signal, cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.json();
+      } finally {
+        clearTimeout(timer);
+        if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
+      }
+    }
+
+    async function runPool(items, concurrency, worker) {
+      const out = new Array(items.length);
+      let cursor = 0;
+      async function run() {
+        while (cursor < items.length) {
+          const i = cursor++;
+          try { out[i] = await worker(items[i], i); }
+          catch (err) { out[i] = null; }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run));
+      return out;
+    }
+
+    function setConnStatus(mode, text) {
+      const badge = document.getElementById('connBadge');
+      const dot = document.getElementById('connDot');
+      const label = document.getElementById('connText');
+      label.textContent = text;
+      if (mode === 'live') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/25 border border-emerald-300/40 text-emerald-100 shrink-0';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-300 live-dot';
+      } else if (mode === 'demo') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/25 border border-amber-300/40 text-amber-100 shrink-0';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-300';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/25 border border-sky-300/40 text-sky-100 shrink-0';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-sky-300 live-dot';
+      }
+      document.getElementById('demoBanner').classList.toggle('hidden', !state.demoMode);
+    }
+
+    async function fetchLineLive(lineNo) {
+      const json = await fetchJson(`/op/trains/all-locations?lineNo=${encodeURIComponent(lineNo)}`, 6000);
+      if (!json || (json.code !== undefined && json.code !== 0 && json.code !== '0')) {
+        throw new Error((json && json.msg) || '接口返回异常');
+      }
+      const raw = json.data || [];
+      const groups = Array.isArray(raw) ? raw : (raw.list || raw.directions || []);
+      const trains = [];
+
+      groups.forEach(grp => {
+        const dir = String(grp.direction || grp.dir || '01').padStart(2, '0');
+        const list = grp.trainsLos || grp.trainLocations || grp.trains || grp.list || [];
+        list.forEach(item => {
+          const curName = item.trainStationName || '';
+          const nxtName = item.trainNextStationName || '';
+          learnAfcFromStation(lineNo, curName, item.trainStationNo);
+          learnAfcFromStation(lineNo, nxtName, item.trainNextStationNo);
+          trains.push({
+            lineNo,
+            direction: dir,
+            trainId: String(item.trainId || item.trainNo || ''),
+            trainNo: String(item.trainNo || item.compAxle || item.trainId || ''),
+            trainStationNo: String(item.trainStationNo || ''),
+            trainStationName: curName,
+            trainNextStationNo: String(item.trainNextStationNo || ''),
+            trainNextStationName: nxtName,
+            startStationName: item.startStationName || '',
+            endStationName: item.endStationName || '',
+            themeName: item.themeName || '',
+            trainType: Number(item.trainType || 0),
+            expressType: Number(item.expressType || 0),
+            sequence: item.sequence != null ? Number(item.sequence) : null,
+            status: item.status != null ? Number(item.status) : (Number(item.sequence) === 0 ? 1 : 2),
+            durationSec: item.duration != null ? Number(item.duration) : null,
+            fetchedAt: Date.now()
+          });
+        });
+      });
+
+      function mergeDetailsAndDirLabels() {
+        const dirVotes = { '01': {}, '02': {} };
+        const dirVisualVotes = { '01': 0, '02': 0 };
+        const line = LINE_BY_NO[lineNo];
+        trains.forEach(t => {
+          const key = `${t.lineNo}:${t.direction}:${t.trainId}`;
+          const c = state.detailCache[key];
+          if (c && c.data) {
+            const d = c.data;
+            t.startStationName = d.startStationName || t.startStationName;
+            t.endStationName = d.endStationName || t.endStationName;
+            t.themeName = d.themeName || t.themeName;
+            t.trainType = d.trainType != null ? Number(d.trainType) : t.trainType;
+            t.expressType = d.expressType != null ? Number(d.expressType) : t.expressType;
+            t.status = d.status != null ? Number(d.status) : t.status;
+            if (d.duration != null) {
+              t.durationSec = Number(d.duration);
+              t.fetchedAt = c.ts;
+            }
+            learnAfcFromStation(lineNo, d.trainStationName, d.trainStationNo);
+            learnAfcFromStation(lineNo, d.trainNextStationName, d.trainNextStationNo);
+            learnAfcFromStation(lineNo, d.startStationName, d.startStationNo);
+            learnAfcFromStation(lineNo, d.endStationName, d.endStationNo);
+          }
+          if (t.endStationName && dirVotes[t.direction]) {
+            dirVotes[t.direction][t.endStationName] = (dirVotes[t.direction][t.endStationName] || 0) + 1;
+          }
+          if (dirVisualVotes[t.direction] !== undefined) {
+            dirVisualVotes[t.direction] += getTrainVisualDir(line.stations, t);
+          }
+        });
+
+        const bestDir = (d) => {
+          const entries = Object.entries(dirVotes[d] || {}).sort((a, b) => b[1] - a[1]);
+          if (entries.length) return entries[0][0];
+          return dirVisualVotes[d] >= 0 ? line.stations[line.stations.length - 1] : line.stations[0];
+        };
+        state.dirLabels[lineNo] = { '01': bestDir('01'), '02': bestDir('02') };
+      }
+
+      // Phase 1: Merge any cached details immediately so UI renders in <150ms!
+      mergeDetailsAndDirLabels();
+
+      // Phase 2: Background non-blocking detail enrichment (abortable on line switch)
+      const seq = activeFetchSeq;
+      const now = Date.now();
+      const needDetail = trains.filter(t => {
+        const key = `${t.lineNo}:${t.direction}:${t.trainId}`;
+        const cached = state.detailCache[key];
+        return !cached || (now - cached.ts > 15000);
+      });
+
+      if (needDetail.length > 0) {
+        if (detailAbortCtrl) detailAbortCtrl.abort();
+        detailAbortCtrl = new AbortController();
+        const sig = detailAbortCtrl.signal;
+        let doneCount = 0;
+        runPool(needDetail, 8, async (t) => {
+          if (sig.aborted || seq !== activeFetchSeq) return;
+          const key = `${t.lineNo}:${t.direction}:${t.trainId}`;
+          const dJson = await fetchJson(
+            `/op/trains/location?lineNo=${encodeURIComponent(t.lineNo)}&direction=${encodeURIComponent(t.direction)}&trainId=${encodeURIComponent(t.trainId)}`,
+            4500,
+            sig
+          );
+          if (dJson && dJson.data) {
+            state.detailCache[key] = { data: dJson.data, ts: Date.now() };
+          }
+          doneCount++;
+          if ((doneCount % 6 === 0 || doneCount === needDetail.length) && !sig.aborted && seq === activeFetchSeq && state.selectedLine === lineNo) {
+            mergeDetailsAndDirLabels();
+            if (state.activeTab === 'trains') {
+              renderSchematic();
+              renderTrainTable();
+            }
+          }
+        });
+      }
+
+      return trains;
+    }
+
+    async function fetchSectionLoadsLive() {
+      const json = await fetchJson('/op/station-sections?activityId=1', 6000);
+      if (json && json.data && Array.isArray(json.data.sectionCodes)) {
+        const codes = json.data.sectionCodes;
+        const loads = json.data.sectionLoads || [];
+        const map = {};
+        for (let i = 0; i < codes.length; i++) {
+          map[String(codes[i]).trim()] = Number(loads[i] || 0);
+        }
+        state.sectionLoads = map;
+        return true;
+      }
+      return false;
+    }
+
+    async function syncAllActive() {
+      if (state.demoMode) {
+        LINES_CFG.forEach(l => {
+          state.trainsByLine[l.lineNo] = buildDemoTrains(l.lineNo);
+          state.dirLabels[l.lineNo] = {
+            '01': l.stations[l.stations.length - 1],
+            '02': l.stations[0]
+          };
+        });
+        state.sectionLoads = buildDemoSectionLoads();
+        state.lastSyncAt = new Date();
+        setConnStatus('demo', '演示数据模式');
+        renderAll();
+        return;
+      }
+
+      try {
+        const reqSeq = activeFetchSeq;
+        const targetLine = state.selectedLine;
+        const [trains] = await Promise.all([
+          fetchLineLive(targetLine),
+          fetchSectionLoadsLive().catch(() => false)
+        ]);
+        if (reqSeq !== activeFetchSeq || state.selectedLine !== targetLine) return;
+        state.trainsByLine[targetLine] = trains;
+        state.lastSyncAt = new Date();
+        const curLineObj = LINE_BY_NO[targetLine];
+        setConnStatus('live', `实时直连中 · ${curLineObj ? curLineObj.short : targetLine} ${trains.length}列`);
+        renderAll();
+      } catch (err) {
+        // Fallback smoothly to demo mode if network/preview blocks direct fetch
+        state.demoMode = true;
+        LINES_CFG.forEach(l => {
+          state.trainsByLine[l.lineNo] = buildDemoTrains(l.lineNo);
+          state.dirLabels[l.lineNo] = {
+            '01': l.stations[l.stations.length - 1],
+            '02': l.stations[0]
+          };
+        });
+        state.sectionLoads = buildDemoSectionLoads();
+        state.lastSyncAt = new Date();
+        setConnStatus('demo', '演示数据模式');
+        renderAll();
+      }
+    }
+
+    // =========================================================================
+    // 5. FORMATTING HELPERS
+    // =========================================================================
+    function formatDuration(train) {
+      if (train.durationSec == null || Number.isNaN(train.durationSec)) {
+        return { text: '--', cls: 'text-slate-400' };
+      }
+      const elapsed = Math.floor((Date.now() - (train.fetchedAt || Date.now())) / 1000);
+      const rem = Math.max(0, Math.round(train.durationSec) - elapsed);
+      if (rem === 0) {
+        return { text: train.status === 1 ? '已到站停靠' : '即将进站', cls: 'text-emerald-600 font-bold' };
+      }
+      const m = Math.floor(rem / 60);
+      const s = rem % 60;
+      const str = m > 0 ? `${m}分${String(s).padStart(2, '0')}秒` : `${s}秒`;
+      return { text: str, cls: rem <= 30 ? 'text-amber-600 font-bold' : 'text-[#004098] font-semibold' };
+    }
+
+    function congestionBadge(val) {
+      if (val == null) return { label: '暂无数据', cls: 'bg-slate-100 text-slate-500' };
+      if (val >= 5.0) return { label: '极拥挤', cls: 'bg-rose-100 text-rose-700 border border-rose-200' };
+      if (val >= 3.0) return { label: '拥挤', cls: 'bg-orange-100 text-orange-700 border border-orange-200' };
+      if (val >= 1.5) return { label: '较挤', cls: 'bg-amber-100 text-amber-700 border border-amber-200' };
+      return { label: '舒适', cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' };
+    }
+
+    // =========================================================================
+    // 6. RENDERING FUNCTIONS
+    // =========================================================================
+    function renderLineSelector() {
+      const wrap = document.getElementById('lineSelectorGrid');
+      wrap.innerHTML = LINES_CFG.map(line => {
+        const isActive = line.lineNo === state.selectedLine;
+        const cnt = (state.trainsByLine[line.lineNo] || []).length;
+        const activeStyle = isActive
+          ? `background:${line.color};color:#fff;border-color:${line.color};`
+          : `background:#fff;color:#1e293b;border-color:#cbd5e1;`;
+        return `
+          <button type="button" data-select-line="${line.lineNo}"
+                  class="line-pill ${isActive ? 'active' : ''} inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
+                  style="${activeStyle}">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${isActive ? '#fff' : line.color};"></span>
+            <span>${line.short}</span>
+            ${cnt > 0 ? `<span class="font-mono-num text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}">${cnt}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      const cur = LINE_BY_NO[state.selectedLine];
+      const meta = document.getElementById('selectedLineMeta');
+      const branchNote = cur.branchStations ? `（含支线：${cur.branchFrom} → ${cur.branchStations.join(' → ')}）` : '';
+      meta.textContent = `${cur.short} · 共 ${cur.stations.length + (cur.branchStations ? cur.branchStations.length : 0)} 站${branchNote}`;
+    }
+
+    function renderSchematic() {
+      const line = LINE_BY_NO[state.selectedLine];
+      const trains = state.trainsByLine[state.selectedLine] || [];
+      document.getElementById('schematicLineDot').style.background = line.color;
+      document.getElementById('schematicTitle').textContent = `${line.short} 实时列车运行分布图`;
+
+      const sts = line.stations;
+      const cellW = 74;
+      const totalW = Math.max(760, sts.length * cellW + 40);
+
+      // Map trains to station index, split strictly by TRUE visual travel direction (+1 right / -1 left)
+      const rightMap = {};
+      const leftMap = {};
+      const branchTrains = [];
+      trains.forEach(t => {
+        if (line.branchStations && (line.branchStations.includes(t.trainStationName) || line.branchStations.includes(t.trainNextStationName))) {
+          branchTrains.push(t);
+          return;
+        }
+        const idx = sts.findIndex(s => normName(s) === normName(t.trainStationName));
+        if (idx < 0) return;
+        const vDir = getTrainVisualDir(sts, t);
+        const targetMap = vDir > 0 ? rightMap : leftMap;
+        if (!targetMap[idx]) targetMap[idx] = [];
+        targetMap[idx].push(t);
+      });
+
+      const makeTrainChip = (t) => {
+        const isTheme = isThemeTrain(t);
+        const bg = isTheme ? 'bg-amber-500' : (t.expressType > 0 ? 'bg-emerald-600' : 'bg-[#004098]');
+        const vDir = getTrainVisualDir(sts, t);
+        const arrow = vDir > 0 ? '▶' : '◀';
+        return `<button type="button" data-open-train="${t.lineNo}:${t.direction}:${t.trainId}"
+                  class="${bg} hover:opacity-90 text-white text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded shadow-sm whitespace-nowrap transition"
+                  title="${t.trainNo} ${isTheme ? t.themeName : '普通列车'} (${t.trainStationName || ''}→${t.trainNextStationName || ''})">
+                  ${vDir > 0 ? `${t.trainNo}${arrow}` : `${arrow}${t.trainNo}`}
+                </button>`;
+      };
+
+      const colsHtml = sts.map((st, idx) => {
+        const topChips = (rightMap[idx] || []).map(makeTrainChip).join('');
+        const botChips = (leftMap[idx] || []).map(makeTrainChip).join('');
+        const code = getAfcCode(line.lineNo, st);
+        const note = STATION_NOTES[`${line.lineNo}:${st}`];
+        return `
+          <div class="flex flex-col items-center shrink-0" style="width:${cellW}px;">
+            <div class="h-7 flex items-end justify-center gap-0.5 pb-1">${topChips}</div>
+            <div class="relative w-full flex items-center justify-center h-5">
+              <div class="w-full h-1.5" style="background:${line.color}; ${idx === 0 ? 'border-radius:4px 0 0 4px;' : ''} ${idx === sts.length - 1 ? 'border-radius:0 4px 4px 0;' : ''}"></div>
+              <div class="w-3.5 h-3.5 rounded-full bg-white border-[3px] absolute" style="border-color:${line.color};"></div>
+            </div>
+            <div class="mt-1 text-[11px] font-semibold text-slate-800 text-center leading-tight px-0.5">${st}</div>
+            <div class="text-[9px] font-mono-num text-slate-400">${code || ''}${note ? '·换' : ''}</div>
+            <div class="h-7 flex items-start justify-center gap-0.5 pt-1">${botChips}</div>
+          </div>
+        `;
+      }).join('');
+
+      let branchHtml = '';
+      if (line.branchStations) {
+        const bSts = [line.branchFrom, ...line.branchStations];
+        branchHtml = `
+          <div class="mt-3 pt-3 border-t border-dashed border-slate-200 flex items-center gap-3">
+            <span class="text-xs font-bold text-[#0f0f96] shrink-0 px-2 py-0.5 bg-blue-50 rounded">1号线支线（四河分叉）</span>
+            <div class="flex items-center">
+              ${bSts.map((st, idx) => `
+                <div class="flex flex-col items-center" style="width:92px;">
+                  <div class="relative w-full flex items-center justify-center h-4">
+                    <div class="w-full h-1" style="background:${line.color};"></div>
+                    <div class="w-3 h-3 rounded-full bg-white border-2 absolute" style="border-color:${line.color};"></div>
+                  </div>
+                  <div class="mt-1 text-[11px] font-semibold text-slate-700">${st}</div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${branchTrains.length ? branchTrains.map(makeTrainChip).join('') : '<span class="text-[11px] text-slate-400">支线区间当前无在线列车</span>'}
+            </div>
+          </div>
+        `;
+      }
+
+      document.getElementById('lineSchematicWrap').innerHTML = `
+        <div style="min-width:${totalW}px;" class="flex items-start px-2">${colsHtml}</div>
+        ${branchHtml}
+      `;
+    }
+
+    function renderTrainTable() {
+      const lineNo = state.selectedLine;
+      const line = LINE_BY_NO[lineNo];
+      const all = state.trainsByLine[lineNo] || [];
+      const dirLabels = state.dirLabels[lineNo] || { '01': line.stations[line.stations.length - 1], '02': line.stations[0] };
+
+      // Update direction dropdown option text
+      const sel = document.getElementById('trainDirFilter');
+      sel.options[1].textContent = `01 方向（往 ${dirLabels['01']}）`;
+      sel.options[2].textContent = `02 方向（往 ${dirLabels['02']}）`;
+
+      // KPIs
+      document.getElementById('kpiLineTrains').textContent = all.length;
+      document.getElementById('kpiThemeTrains').textContent = all.filter(t => isThemeTrain(t)).length;
+      document.getElementById('kpiExpressTrains').textContent = all.filter(t => t.expressType > 0).length;
+      document.getElementById('kpiSyncTime').textContent = state.lastSyncAt
+        ? state.lastSyncAt.toTimeString().slice(0, 8)
+        : '--:--:--';
+
+      // Filter
+      const kw = state.searchText.trim().toLowerCase();
+      const filtered = all.filter(t => {
+        if (state.dirFilter !== 'all' && t.direction !== state.dirFilter) return false;
+        if (state.themeOnly && !isThemeTrain(t)) return false;
+        if (state.expressOnly && !(t.expressType > 0)) return false;
+        if (kw) {
+          const hay = `${t.trainNo} ${t.trainId} ${t.themeName} ${t.trainStationName} ${t.trainNextStationName} ${t.startStationName} ${t.endStationName}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById('filteredTrainCount').textContent = filtered.length;
+      const tbody = document.getElementById('trainTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-slate-400">当前筛选条件下暂无在线列车</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(t => {
+        const dur = formatDuration(t);
+        const dirDest = t.endStationName || dirLabels[t.direction] || '--';
+        const routeStr = (t.startStationName && t.endStationName)
+          ? `${t.startStationName} → ${t.endStationName}`
+          : `往 ${dirDest} 方向`;
+        const isSmallLoop = t.endStationName &&
+          normName(t.endStationName) !== normName(line.stations[0]) &&
+          normName(t.endStationName) !== normName(line.stations[line.stations.length - 1]);
+        const isBranch = lineNo === '01' && (normName(t.endStationName) === '五根松' || normName(t.startStationName) === '五根松');
+
+        let typeBadges = '';
+        if (isThemeTrain(t)) {
+          typeBadges += `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">★ ${t.themeName}</span> `;
+        }
+        if (t.expressType > 0) {
+          typeBadges += `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">直达快车</span>`;
+        }
+        if (!typeBadges) {
+          typeBadges = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600">普通列车</span>`;
+        }
+
+        const statusBadge = t.status === 1
+          ? `<span class="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-[11px] font-medium">到站停靠</span>`
+          : `<span class="inline-flex items-center gap-1 text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded text-[11px] font-medium">区间运行中</span>`;
+
+        return `
+          <tr class="hover:bg-blue-50/40 cursor-pointer transition" data-open-train="${t.lineNo}:${t.direction}:${t.trainId}">
+            <td class="py-3 px-4 whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-6 rounded-full" style="background:${line.color};"></span>
+                <div>
+                  <div class="font-mono-num font-bold text-slate-900">${t.trainNo}</div>
+                  <div class="text-[10px] text-slate-400 font-mono-num">ID: ${t.trainId}</div>
+                </div>
+              </div>
+            </td>
+            <td class="py-3 px-4 whitespace-nowrap">
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono-num font-semibold ${t.direction === '01' ? 'bg-blue-100 text-[#004098]' : 'bg-indigo-100 text-indigo-800'}">
+                ${t.direction} 往${dirDest}
+              </span>
+            </td>
+            <td class="py-3 px-4 whitespace-nowrap">
+              <div class="font-medium text-slate-800">${routeStr}</div>
+              <div class="mt-0.5 flex items-center gap-1">
+                ${isBranch ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-purple-100 text-purple-700 font-medium">1号线支线</span>' : ''}
+                ${!isBranch && isSmallLoop ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-sky-100 text-sky-700 font-medium">小交路</span>' : ''}
+              </div>
+            </td>
+            <td class="py-3 px-4 whitespace-nowrap">${typeBadges}</td>
+            <td class="py-3 px-4 whitespace-nowrap">
+              <span class="font-semibold text-slate-900">${displayStationLabel(lineNo, t.trainStationName || '--')}</span>
+              <span class="text-slate-400 mx-1">→</span>
+              <span class="text-slate-700">${displayStationLabel(lineNo, t.trainNextStationName || '--')}</span>
+            </td>
+            <td class="py-3 px-4 whitespace-nowrap">${statusBadge}</td>
+            <td class="py-3 px-4 whitespace-nowrap text-right font-mono-num ${dur.cls}" data-dur-key="${t.lineNo}:${t.direction}:${t.trainId}">
+              ${dur.text}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function tickCountdowns() {
+      const trains = state.trainsByLine[state.selectedLine] || [];
+      trains.forEach(t => {
+        const el = document.querySelector(`[data-dur-key="${t.lineNo}:${t.direction}:${t.trainId}"]`);
+        if (el) {
+          const dur = formatDuration(t);
+          el.textContent = dur.text;
+          el.className = `py-3 px-4 whitespace-nowrap text-right font-mono-num ${dur.cls}`;
+        }
+      });
+    }
+
+    // =========================================================================
+    // 7. SECTION PASSENGER LOADS TAB
+    // =========================================================================
+    function populateSectionSelects() {
+      const lineSel = document.getElementById('secLineSelect');
+      if (!lineSel.options.length) {
+        lineSel.innerHTML = LINES_CFG.map(l => `<option value="${l.lineNo}">${l.short}</option>`).join('');
+      }
+      lineSel.value = state.secLine;
+
+      const line = LINE_BY_NO[state.secLine];
+      const sts = line.stations;
+      const startSel = document.getElementById('secStartSelect');
+      const endSel = document.getElementById('secEndSelect');
+      const opts = sts.map((st, idx) => {
+        const code = getAfcCode(line.lineNo, st);
+        return `<option value="${idx}">${displayStationLabel(line.lineNo, st)}${code ? ` [${code}]` : ''}</option>`;
+      }).join('');
+      startSel.innerHTML = opts;
+      endSel.innerHTML = opts;
+
+      state.secStartIdx = Math.max(0, Math.min(sts.length - 2, state.secStartIdx));
+      state.secEndIdx = Math.max(0, Math.min(sts.length - 1, state.secEndIdx));
+      if (state.secStartIdx === state.secEndIdx) {
+        state.secEndIdx = Math.min(sts.length - 1, state.secStartIdx + 1);
+      }
+      startSel.value = String(state.secStartIdx);
+      endSel.value = String(state.secEndIdx);
+    }
+
+    function renderSectionTab() {
+      populateSectionSelects();
+      const line = LINE_BY_NO[state.secLine];
+      const sts = line.stations;
+      const i0 = Math.min(state.secStartIdx, state.secEndIdx);
+      const i1 = Math.max(state.secStartIdx, state.secEndIdx);
+
+      const rows = [];
+      let peakVal = -1;
+      let peakLabel = '--';
+      let sum = 0;
+      let count = 0;
+
+      for (let i = i0; i < i1; i++) {
+        const sA = sts[i];
+        const sB = sts[i + 1];
+        const cA = getAfcCode(line.lineNo, sA);
+        const cB = getAfcCode(line.lineNo, sB);
+        const keyFwd = cA && cB ? `${cA}-${cB}` : '';
+        const keyRev = cA && cB ? `${cB}-${cA}` : '';
+        const valFwd = keyFwd && state.sectionLoads[keyFwd] != null ? state.sectionLoads[keyFwd] : null;
+        const valRev = keyRev && state.sectionLoads[keyRev] != null ? state.sectionLoads[keyRev] : null;
+
+        if (valFwd != null) {
+          sum += valFwd; count++;
+          if (valFwd > peakVal) { peakVal = valFwd; peakLabel = `${sA} → ${sB}`; }
+        }
+        if (valRev != null) {
+          sum += valRev; count++;
+          if (valRev > peakVal) { peakVal = valRev; peakLabel = `${sB} → ${sA}`; }
+        }
+        rows.push({ idx: i - i0 + 1, sA, sB, cA, cB, keyFwd, keyRev, valFwd, valRev });
+      }
+
+      document.getElementById('secAfcHint').innerHTML = state.secLine === '02'
+        ? `<span class="px-2 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 font-medium">已启用 2 号线东段特殊站号：0253龙泉驿火车站（出闸换乘）— 0254大面铺 — 0255连山坡 — 0256界牌 — 0257书房 — 0258龙平路 — 0259龙泉驿</span>`
+        : `<span>已根据当前线网 AFC 编码规则匹配 ${rows.length} 个区间，点击上方下拉框可切换任意起终点区间。</span>`;
+
+      document.getElementById('kpiSecPeak').textContent = peakVal >= 0 ? peakVal.toFixed(2) : '--';
+      document.getElementById('kpiSecPeakName').textContent = peakLabel;
+      const avg = count > 0 ? sum / count : null;
+      document.getElementById('kpiSecAvg').textContent = avg != null ? avg.toFixed(2) : '--';
+      document.getElementById('kpiSecAvgPph').textContent = avg != null ? `约 ${Math.round(avg * 1000).toLocaleString()} 人/小时` : '暂无数据';
+      const matchedPairs = rows.filter(r => r.valFwd != null || r.valRev != null).length;
+      document.getElementById('kpiSecMatched').textContent = matchedPairs;
+      document.getElementById('kpiSecTotal').textContent = `/ ${rows.length} 区间`;
+      const peakBadge = congestionBadge(peakVal >= 0 ? peakVal : null);
+      document.getElementById('kpiSecLevel').innerHTML = `<span class="inline-flex px-2.5 py-0.5 rounded-full text-xs ${peakBadge.cls}">${peakBadge.label}</span>`;
+
+      // Render Table
+      const tbody = document.getElementById('sectionTableBody');
+      tbody.innerHTML = rows.map(r => {
+        const maxV = Math.max(r.valFwd ?? -1, r.valRev ?? -1);
+        const badge = congestionBadge(maxV >= 0 ? maxV : null);
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-2.5 px-4 font-mono-num text-slate-400">${r.idx}</td>
+            <td class="py-2.5 px-4 font-semibold text-slate-800 whitespace-nowrap">${displayStationLabel(line.lineNo, r.sA)} ↔ ${displayStationLabel(line.lineNo, r.sB)}</td>
+            <td class="py-2.5 px-4 font-mono-num text-xs text-slate-500 whitespace-nowrap">${r.keyFwd || '--'} / ${r.keyRev || '--'}</td>
+            <td class="py-2.5 px-4 font-mono-num text-right font-semibold ${r.valFwd != null ? 'text-[#004098]' : 'text-slate-300'}">${r.valFwd != null ? r.valFwd.toFixed(2) : '--'}</td>
+            <td class="py-2.5 px-4 font-mono-num text-right font-semibold ${r.valRev != null ? 'text-orange-600' : 'text-slate-300'}">${r.valRev != null ? r.valRev.toFixed(2) : '--'}</td>
+            <td class="py-2.5 px-4 whitespace-nowrap"><span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${badge.cls}">${badge.label}</span></td>
+          </tr>
+        `;
+      }).join('');
+
+      // Render Chart.js
+      const ctx = document.getElementById('sectionLoadChart').getContext('2d');
+      const labels = rows.map(r => `${r.sA}-${r.sB}`);
+      const datasets = [];
+      if (state.secDirMode === 'both' || state.secDirMode === 'fwd') {
+        datasets.push({
+          label: `正向（${sts[i0]} → ${sts[i1]}）`,
+          data: rows.map(r => r.valFwd ?? 0),
+          backgroundColor: line.color,
+          borderRadius: 4
+        });
+      }
+      if (state.secDirMode === 'both' || state.secDirMode === 'rev') {
+        datasets.push({
+          label: `反向（${sts[i1]} → ${sts[i0]}）`,
+          data: rows.map(r => r.valRev ?? 0),
+          backgroundColor: '#94a3b8',
+          borderRadius: 4
+        });
+      }
+      if (state.sectionChart) state.sectionChart.destroy();
+      state.sectionChart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'top', labels: { font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: (c) => `${c.dataset.label}: ${Number(c.raw).toFixed(2)} k人/h (${Math.round(c.raw * 1000).toLocaleString()} 人/h)`
+              }
+            }
+          },
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: '千人 / 小时 (k人/h)', font: { size: 11 } } },
+            x: { ticks: { font: { size: 10 }, maxRotation: 45, minRotation: 0 } }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // 8. STATION OFFICIAL PIS TAB
+    // =========================================================================
+    function populatePisSelects() {
+      const lineSel = document.getElementById('pisLineSelect');
+      if (!lineSel.options.length) {
+        lineSel.innerHTML = LINES_CFG.map(l => `<option value="${l.lineNo}">${l.short}</option>`).join('');
+      }
+      lineSel.value = state.pisLine;
+
+      const line = LINE_BY_NO[state.pisLine];
+      const allSts = line.stations.concat(line.branchStations || []);
+      const stSel = document.getElementById('pisStationSelect');
+      stSel.innerHTML = allSts.map(st => {
+        const code = getAfcCode(line.lineNo, st);
+        return `<option value="${st}">${displayStationLabel(line.lineNo, st)}${code ? ` [${code}]` : ''}</option>`;
+      }).join('');
+      if (!allSts.includes(state.pisStation)) state.pisStation = allSts[0];
+      stSel.value = state.pisStation;
+    }
+
+    async function queryStationPis() {
+      populatePisSelects();
+      const lineNo = state.pisLine;
+      const line = LINE_BY_NO[lineNo];
+      const stName = state.pisStation;
+      const stCode = getAfcCode(lineNo, stName);
+      const dirLabels = state.dirLabels[lineNo] || { '01': line.stations[line.stations.length - 1], '02': line.stations[0] };
+
+      document.getElementById('pisDir01Title').textContent = `往 ${dirLabels['01']} 方向`;
+      document.getElementById('pisDir02Title').textContent = `往 ${dirLabels['02']} 方向`;
+      document.getElementById('pisDir01StationCode').textContent = stCode || '----';
+      document.getElementById('pisDir02StationCode').textContent = stCode || '----';
+
+      const extractPis = (r) => {
+        if (!r || !r.data) return { meta: {}, list: [] };
+        const d = r.data;
+        if (Array.isArray(d)) return { meta: {}, list: d };
+        let foundArr = null;
+        for (const [, v] of Object.entries(d)) {
+          if (Array.isArray(v)) {
+            if (v.length > 0) { foundArr = v; break; }
+            if (!foundArr) foundArr = v;
+          }
+        }
+        if (foundArr) return { meta: d, list: foundArr };
+        if (d.trainNo || d.trainId || d.duration != null || d.remainTime != null || d.arrivalTime != null || d.arriveTime != null) {
+          return { meta: d, list: [d] };
+        }
+        return { meta: d, list: [] };
+      };
+
+      const formatPisEta = (item) => {
+        const rawVal = item.duration ?? item.remainTime ?? item.arrivalTime ?? item.arriveTime ?? item.waitTime ?? item.time ?? item.seconds;
+        if (typeof rawVal === 'string' && /[^\d.\s]/.test(rawVal)) {
+          return { text: rawVal, soon: /即将|到站|进站/.test(rawVal) };
+        }
+        if (rawVal != null && rawVal !== '' && !Number.isNaN(Number(rawVal))) {
+          const sec = Number(rawVal);
+          if (sec <= 15) return { text: '即将进站', soon: true };
+          const m = Math.floor(sec / 60);
+          const s = Math.round(sec % 60);
+          return { text: m > 0 ? `${m}分${String(s).padStart(2, '0')}秒` : `${s}秒`, soon: sec <= 45 };
+        }
+        if (item.minutes != null && !Number.isNaN(Number(item.minutes))) {
+          const min = Number(item.minutes);
+          return { text: min <= 0 ? '即将进站' : `${min} 分钟`, soon: min <= 1 };
+        }
+        if (item.stationCount != null || item.intervalNum != null) {
+          const sc = Number(item.stationCount ?? item.intervalNum);
+          return { text: sc <= 0 ? '即将进站' : `距本站 ${sc} 站`, soon: sc <= 1 };
+        }
+        return { text: '运行中', soon: false };
+      };
+
+      const renderDirList = (containerId, titleId, dirCode, parsed, rawResp) => {
+        const el = document.getElementById(containerId);
+        const meta = (parsed && parsed.meta) || {};
+        if (meta.endStationName) {
+          document.getElementById(titleId).textContent = `往 ${meta.endStationName} 方向`;
+        }
+        let list = (parsed && parsed.list) || [];
+        let fromLiveFallback = false;
+
+        // If official PIS returned empty or no train array, compute approaching upstream trains from live line data
+        if (!list.length && !state.demoMode) {
+          const liveTrains = (state.trainsByLine[lineNo] || []).filter(t => t.direction === dirCode);
+          const stIdx = line.stations.indexOf(stName);
+          if (stIdx >= 0 && liveTrains.length) {
+            const approaching = [];
+            liveTrains.forEach(t => {
+              const tIdx = line.stations.findIndex(s => normName(s) === normName(t.trainStationName));
+              if (tIdx < 0) return;
+              const vDir = getTrainVisualDir(line.stations, t);
+              const stopsAway = (stIdx - tIdx) * vDir;
+              if (stopsAway >= 0) {
+                approaching.push({ ...t, stationCount: stopsAway, duration: stopsAway === 0 ? (t.durationSec ?? 0) : stopsAway * 135 });
+              }
+            });
+            approaching.sort((a, b) => a.stationCount - b.stationCount);
+            if (approaching.length) {
+              list = approaching.slice(0, 4);
+              fromLiveFallback = true;
+            }
+          }
+        }
+
+        if (!list.length) {
+          el.innerHTML = `<div class="text-xs text-slate-400 text-center py-8">当前方向暂无近期进站列车信息</div>`;
+          return;
+        }
+
+        const cardsHtml = list.slice(0, 4).map((item, idx) => {
+          const eta = formatPisEta(item);
+          const tNo = item.trainNo || item.compAxle || item.trainCode || item.trainId || '--';
+          const dest = item.endStationName || item.destination || item.destStationName || meta.endStationName || '--';
+          const curSt = item.trainStationName || item.curStationName || item.currentStationName || item.stationName || '';
+          const stopsTxt = (item.stationCount != null || item.intervalNum != null) ? ` · 距 ${item.stationCount ?? item.intervalNum} 站` : '';
+          return `
+            <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#004098] text-white">${idx === 0 ? '本次列车' : `第${idx + 1}列`}</span>
+                  <span class="font-mono-num font-bold text-slate-800">${tNo}</span>
+                  ${isThemeTrain(item) ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">★ ${item.themeName}</span>` : ''}
+                  ${fromLiveFallback ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-[#004098] border border-blue-200">在线车推算</span>` : ''}
+                </div>
+                <div class="text-xs text-slate-500 mt-1">
+                  终到：${dest}${curSt ? ` · 当前：${curSt}` : ''}${stopsTxt}
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-mono-num text-base font-bold ${eta.soon ? 'text-emerald-600' : 'text-[#004098]'}">${eta.text}</div>
+                <div class="text-[10px] text-slate-400">${item.expressType > 0 ? '直达快车' : '站站停'}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        const rawDebug = rawResp ? `
+          <details class="mt-2 text-[11px] text-slate-400">
+            <summary class="cursor-pointer hover:text-slate-600 select-none">查看官方 PIS 接口原始 JSON</summary>
+            <pre class="mt-1 p-2 rounded bg-slate-100 text-slate-600 overflow-x-auto font-mono-num text-[10px] max-h-36">${JSON.stringify(rawResp, null, 2).replace(/</g, '&lt;')}</pre>
+          </details>
+        ` : '';
+        el.innerHTML = cardsHtml + rawDebug;
+      };
+
+      if (state.demoMode || !stCode) {
+        const trains = state.trainsByLine[lineNo] || buildDemoTrains(lineNo);
+        renderDirList('pisDir01Body', 'pisDir01Title', '01', { meta: {}, list: trains.filter(t => t.direction === '01').map((t, i) => ({ ...t, duration: 48 + i * 195 })) }, null);
+        renderDirList('pisDir02Body', 'pisDir02Title', '02', { meta: {}, list: trains.filter(t => t.direction === '02').map((t, i) => ({ ...t, duration: 82 + i * 210 })) }, null);
+      } else {
+        try {
+          const [r1, r2] = await Promise.all([
+            fetchJson(`/op/trains/direction-nearby-station?lineNo=${encodeURIComponent(lineNo)}&direction=01&stationNo=${encodeURIComponent(stCode)}`, 5000).catch(() => null),
+            fetchJson(`/op/trains/direction-nearby-station?lineNo=${encodeURIComponent(lineNo)}&direction=02&stationNo=${encodeURIComponent(stCode)}`, 5000).catch(() => null)
+          ]);
+          renderDirList('pisDir01Body', 'pisDir01Title', '01', extractPis(r1), r1);
+          renderDirList('pisDir02Body', 'pisDir02Title', '02', extractPis(r2), r2);
+        } catch (e) {
+          renderDirList('pisDir01Body', 'pisDir01Title', '01', { meta: {}, list: [] }, null);
+          renderDirList('pisDir02Body', 'pisDir02Title', '02', { meta: {}, list: [] }, null);
+        }
+      }
+
+      // Render adjacent section loads for this station
+      const idx = line.stations.indexOf(stName);
+      const cards = [];
+      const addPair = (neighbor) => {
+        const cA = stCode;
+        const cB = getAfcCode(lineNo, neighbor);
+        const outV = cA && cB ? state.sectionLoads[`${cA}-${cB}`] : null;
+        const inV = cA && cB ? state.sectionLoads[`${cB}-${cA}`] : null;
+        cards.push(`
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+            <div>
+              <div class="font-semibold text-slate-800">${stName} ↔ ${neighbor}</div>
+              <div class="text-[11px] font-mono-num text-slate-400">${cA || '----'}-${cB || '----'}</div>
+            </div>
+            <div class="text-right font-mono-num">
+              <div class="text-[#004098] font-semibold">出站方向：${outV != null ? outV.toFixed(2) + ' k人/h' : '--'}</div>
+              <div class="text-slate-600">进站方向：${inV != null ? inV.toFixed(2) + ' k人/h' : '--'}</div>
+            </div>
+          </div>
+        `);
+      };
+      if (idx > 0) addPair(line.stations[idx - 1]);
+      if (idx >= 0 && idx < line.stations.length - 1) addPair(line.stations[idx + 1]);
+      document.getElementById('pisAdjacentLoads').innerHTML = cards.length
+        ? cards.join('')
+        : '<div class="text-slate-400">暂无相邻区间断面数据</div>';
+    }
+
+    function openTrainDetail(key) {
+      const [lineNo, dir, trainId] = key.split(':');
+      const line = LINE_BY_NO[lineNo];
+      const train = (state.trainsByLine[lineNo] || []).find(t => t.direction === dir && String(t.trainId) === String(trainId));
+      if (!train || !line) return;
+
+      document.getElementById('modalTrainHeader').style.background = line.color;
+      document.getElementById('modalTrainLine').textContent = `${line.short} · 方向 ${train.direction}`;
+      document.getElementById('modalTrainNo').textContent = `车号 ${train.trainNo}`;
+      const dur = formatDuration(train);
+
+      document.getElementById('modalTrainBody').innerHTML = `
+        <div class="grid grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">运行交路</div>
+            <div class="font-bold text-slate-800 mt-0.5">${train.startStationName || '--'} → ${train.endStationName || '--'}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">距下一站精确时分</div>
+            <div class="font-mono-num text-base mt-0.5 ${dur.cls}">${dur.text}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">当前站（站号）</div>
+            <div class="font-semibold text-slate-800 mt-0.5">${displayStationLabel(lineNo, train.trainStationName || '--')} <span class="font-mono-num text-xs text-slate-400">${train.trainStationNo || ''}</span></div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">下一站（站号）</div>
+            <div class="font-semibold text-slate-800 mt-0.5">${displayStationLabel(lineNo, train.trainNextStationName || '--')} <span class="font-mono-num text-xs text-slate-400">${train.trainNextStationNo || ''}</span></div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">主题专列</div>
+            <div class="font-semibold text-amber-700 mt-0.5">${isThemeTrain(train) ? `★ ${train.themeName}` : '普通涂装列车'}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-xs text-slate-500">停站模式 / 内部编号</div>
+            <div class="font-semibold text-slate-800 mt-0.5">${train.expressType > 0 ? '直达/快车（越站）' : '站站停'} · ID ${train.trainId}</div>
+          </div>
+        </div>
+      `;
+      document.getElementById('trainDetailModal').classList.remove('hidden');
+    }
+
+    function renderAll() {
+      renderLineSelector();
+      if (state.activeTab === 'trains') {
+        renderSchematic();
+        renderTrainTable();
+      } else if (state.activeTab === 'sections') {
+        renderSectionTab();
+      } else if (state.activeTab === 'pis') {
+        queryStationPis();
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 9. EVENT BINDINGS & TIMERS
+    // =========================================================================
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+      ['trains', 'sections', 'pis'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+      });
+      renderAll();
+    }
+
+    function restartPolling() {
+      if (state.pollTimer) clearInterval(state.pollTimer);
+      if (state.pollMs > 0) {
+        state.pollTimer = setInterval(syncAllActive, state.pollMs);
+      }
+    }
+
+    document.querySelectorAll('[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.getElementById('lineSelectorGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-select-line]');
+      if (!btn) return;
+      activeFetchSeq++;
+      if (detailAbortCtrl) detailAbortCtrl.abort();
+      state.selectedLine = btn.dataset.selectLine;
+      state.secLine = state.selectedLine;
+      const line = LINE_BY_NO[state.secLine];
+      state.secStartIdx = state.secLine === '02' ? 25 : 0;
+      state.secEndIdx = line.stations.length - 1;
+      state.pisLine = state.selectedLine;
+      state.pisStation = line.stations[0];
+      // Instant UI feedback before network returns
+      renderAll();
+      syncAllActive();
+    });
+
+    document.body.addEventListener('click', (e) => {
+      const trainEl = e.target.closest('[data-open-train]');
+      if (trainEl) openTrainDetail(trainEl.dataset.openTrain);
+    });
+
+    document.getElementById('trainSearchInput').addEventListener('input', (e) => {
+      state.searchText = e.target.value;
+      renderTrainTable();
+    });
+    document.getElementById('trainDirFilter').addEventListener('change', (e) => {
+      state.dirFilter = e.target.value;
+      renderTrainTable();
+    });
+    document.getElementById('chkThemeOnly').addEventListener('change', (e) => {
+      state.themeOnly = e.target.checked;
+      renderTrainTable();
+    });
+    document.getElementById('chkExpressOnly').addEventListener('change', (e) => {
+      state.expressOnly = e.target.checked;
+      renderTrainTable();
+    });
+
+    document.getElementById('pollIntervalSelect').addEventListener('change', (e) => {
+      state.pollMs = Number(e.target.value);
+      restartPolling();
+    });
+    document.getElementById('btnManualRefresh').addEventListener('click', syncAllActive);
+
+    document.getElementById('secLineSelect').addEventListener('change', (e) => {
+      state.secLine = e.target.value;
+      state.selectedLine = state.secLine;
+      const line = LINE_BY_NO[state.secLine];
+      state.secStartIdx = state.secLine === '02' ? 25 : 0;
+      state.secEndIdx = line.stations.length - 1;
+      renderLineSelector();
+      renderSectionTab();
+    });
+    document.getElementById('secStartSelect').addEventListener('change', (e) => {
+      state.secStartIdx = Number(e.target.value);
+      renderSectionTab();
+    });
+    document.getElementById('secEndSelect').addEventListener('change', (e) => {
+      state.secEndIdx = Number(e.target.value);
+      renderSectionTab();
+    });
+    document.getElementById('secDirMode').addEventListener('change', (e) => {
+      state.secDirMode = e.target.value;
+      renderSectionTab();
+    });
+    document.getElementById('btnRangeFullLine').addEventListener('click', () => {
+      const line = LINE_BY_NO[state.secLine];
+      state.secStartIdx = 0;
+      state.secEndIdx = line.stations.length - 1;
+      renderSectionTab();
+    });
+    document.getElementById('btnRangeAdjacent').addEventListener('click', () => {
+      const line = LINE_BY_NO[state.secLine];
+      state.secEndIdx = Math.min(line.stations.length - 1, state.secStartIdx + 1);
+      renderSectionTab();
+    });
+
+    document.getElementById('pisLineSelect').addEventListener('change', (e) => {
+      state.pisLine = e.target.value;
+      state.pisStation = LINE_BY_NO[state.pisLine].stations[0];
+      queryStationPis();
+    });
+    document.getElementById('pisStationSelect').addEventListener('change', (e) => {
+      state.pisStation = e.target.value;
+      queryStationPis();
+    });
+    document.getElementById('btnQueryPis').addEventListener('click', queryStationPis);
+
+    document.getElementById('btnCloseTrainModal').addEventListener('click', () => {
+      document.getElementById('trainDetailModal').classList.add('hidden');
+    });
+    document.getElementById('trainDetailModal').addEventListener('click', (e) => {
+      if (e.target.id === 'trainDetailModal') e.target.classList.add('hidden');
+    });
+
+    document.getElementById('btnOpenSettings').addEventListener('click', () => {
+      document.getElementById('inputApiBase').value = state.apiBase;
+      document.getElementById('settingsModal').classList.remove('hidden');
+    });
+    document.getElementById('btnCloseSettings').addEventListener('click', () => {
+      document.getElementById('settingsModal').classList.add('hidden');
+    });
+    document.getElementById('btnResetApiBase').addEventListener('click', () => {
+      document.getElementById('inputApiBase').value = DEFAULT_API_BASE;
+    });
+    document.getElementById('btnSaveSettings').addEventListener('click', () => {
+      state.apiBase = document.getElementById('inputApiBase').value.trim();
+      state.demoMode = false;
+      try { localStorage.setItem('cdmetro_official_api_base', state.apiBase); } catch (e) {}
+      document.getElementById('settingsModal').classList.add('hidden');
+      syncAllActive();
+    });
+
+    document.getElementById('btnToggleDataMode').addEventListener('click', () => {
+      state.demoMode = !state.demoMode;
+      syncAllActive();
+    });
+    document.getElementById('btnRetryLive').addEventListener('click', () => {
+      state.demoMode = false;
+      syncAllActive();
+    });
+
+    // Live clock & 1s duration countdown tick
+    setInterval(() => {
+      document.getElementById('topClock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      if (state.activeTab === 'trains') tickCountdowns();
+    }, 1000);
+
+    // Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('topClock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      renderLineSelector();
+      syncAllActive();
+      restartPolling();
+    });
+  </script>
+</body>
+</html>
